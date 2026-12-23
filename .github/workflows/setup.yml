@@ -1,0 +1,18 @@
+name: Repository setup
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/labels.json, .github/milestones.json]
+permissions:
+  contents: read
+  issues: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 .github/scripts/setup.py

@@ -1,0 +1,34 @@
+name: "Feature request"
+description: "Suggest something new"
+title: "[Feature]: "
+labels: ["type:feature", "status:triage"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Area"
+      options:
+        - "Core"
+        - "Renderer"
+        - "Physics"
+        - "Bus"
+        - "World"
+        - "Audio"
+        - "UI"
+        - "Editor"
+        - "Website"
+        - "Not sure"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: "What problem would this solve?"
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: "Your idea"
+    validations:
+      required: true

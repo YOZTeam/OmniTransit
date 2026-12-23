@@ -1,0 +1,14 @@
+[package]
+name = "omnitransit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+omnitransit-core = { path = "../../crates/omnitransit-core" }
+omnitransit-render = { path = "../../crates/omnitransit-render" }
+
+[lints]
+workspace = true

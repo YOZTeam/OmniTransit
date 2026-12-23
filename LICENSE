@@ -1,0 +1,42 @@
+OmniTransit Source-Available License, version 1.0 (DRAFT)
+
+Copyright (c) 2026 YOZTeam ("the Owner"). All rights reserved.
+
+This license covers the source code and build scripts in this repository.
+Assets are covered by ASSETS_LICENSE.md. Third-party material keeps its own
+license (see THIRD_PARTY_NOTICES.md). This is not an open source license.
+
+1. Permitted
+   You may:
+   a. read and study the source code;
+   b. build it and run it for your own personal, non-commercial use;
+   c. fork and modify it for the sole purpose of preparing a contribution to
+      the official repository;
+   d. distribute unmodified official releases, free of charge, with this
+      license included.
+
+2. Prohibited
+   Without the Owner's prior written permission you may not:
+   a. publish or distribute a modified or renamed edition, or builds made from
+      modified source code;
+   b. use the code, or part of it, in another project;
+   c. sell, rent, sublicense or otherwise use it commercially;
+   d. remove copyright or license notices;
+   e. use the OmniTransit name or logo for anything other than referring to
+      the official project.
+
+3. Contributions
+   Contributions are accepted under CLA.md.
+
+4. Platform terms
+   Nothing here limits the rights that the terms of a hosting platform, such as
+   GitHub's Terms of Service, grant to its users to view and fork a public
+   repository. Such a fork remains subject to this license.
+
+5. Termination
+   Your rights end automatically if you break this license.
+
+6. No warranty
+   The software is provided "as is", without warranty of any kind. To the
+   extent permitted by law, the Owner is not liable for any damages arising
+   from its use.

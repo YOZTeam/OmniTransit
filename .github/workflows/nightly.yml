@@ -1,0 +1,39 @@
+name: Nightly
+on:
+  schedule: [{ cron: "17 2 * * *" }]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  changed:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - id: check
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ -n "$(git log --since='25 hours ago' --oneline)" ]; then
+            echo build=true >> "$GITHUB_OUTPUT"
+          fi
+  build:
+    needs: changed
+    if: needs.changed.outputs.build == 'true'
+    uses: ./.github/workflows/build.yml
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: package-*, path: dist, merge-multiple: true }
+      - run: |
+          cd dist && sha256sum * > SHA256SUMS.txt && cd ..
+          gh release delete nightly --yes --cleanup-tag || true
+          gh release create nightly dist/* --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Nightly build" --notes "Automatic build of $GITHUB_SHA. May be broken."

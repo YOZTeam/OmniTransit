@@ -1,0 +1,19 @@
+:root { --bg: #f4f6f5; --fg: #17201d; --muted: #5a6963; --line: #cfd8d4; --accent: #0a7a57; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #101715; --fg: #e6eeea; --muted: #93a39c; --line: #2a3733; --accent: #3ccf9b; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.6 system-ui, sans-serif; }
+header, main, footer { max-width: 760px; margin: 0 auto; padding: 16px 20px; }
+header { border-bottom: 4px solid var(--accent); }
+.brand { font-size: 1.5rem; font-weight: 800; letter-spacing: -0.02em; }
+nav { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 6px; }
+a { color: var(--accent); }
+nav a { text-decoration: none; }
+nav a[aria-current] { color: var(--fg); font-weight: 700; }
+h1 { font-size: 2rem; line-height: 1.2; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+code { background: color-mix(in srgb, var(--fg) 8%, transparent); padding: 0 4px; border-radius: 4px; }
+footer { color: var(--muted); border-top: 1px solid var(--line); margin-top: 40px; font-size: .9rem; }

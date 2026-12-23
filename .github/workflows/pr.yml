@@ -1,0 +1,32 @@
+name: PR
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  rules:
+    name: PR rules
+    runs-on: ubuntu-latest
+    steps:
+      # Values from the pull request are passed through env, never into the script text.
+      - name: Title and contributor agreement
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          ASSOCIATION: ${{ github.event.pull_request.author_association }}
+        run: |
+          [[ "$AUTHOR" == "dependabot[bot]" ]] && exit 0
+          fail=0
+          if ! grep -Eq '^(feat|fix|docs|refactor|perf|test|build|ci|chore|assets)(\([a-z0-9-]+\))?!?: .+' <<<"$TITLE"; then
+            echo "::error::Title must look like 'feat: add door animation'."; fail=1
+          fi
+          if [[ "$ASSOCIATION" != OWNER && "$ASSOCIATION" != MEMBER ]] &&
+             ! grep -Eqi -- '- \[x\] I agree to the contributor agreement' <<<"$BODY"; then
+            echo "::error::Tick the contributor agreement box (CLA.md)."; fail=1
+          fi
+          exit $fail

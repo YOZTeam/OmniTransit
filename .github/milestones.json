@@ -1,0 +1,30 @@
+[
+ {
+  "title": "M0 Repository",
+  "description": "Licenses, automation, website; CI green"
+ },
+ {
+  "title": "M1 Renderer",
+  "description": "Lit test scene with glTF models and shadows"
+ },
+ {
+  "title": "M2 Driving",
+  "description": "Placeholder bus drives a test track"
+ },
+ {
+  "title": "M3 Bus systems",
+  "description": "Air brakes, gearbox, doors, lights from a 3D cab"
+ },
+ {
+  "title": "M4 World",
+  "description": "Mohammedia district streams in tiles"
+ },
+ {
+  "title": "M5 Service",
+  "description": "Full timetabled trip with passengers and tickets"
+ },
+ {
+  "title": "M6 Release 0.1",
+  "description": "Polish, sound, settings, installers, modding guide"
+ }
+]

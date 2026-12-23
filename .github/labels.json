@@ -1,0 +1,146 @@
+[
+ {
+  "name": "type:bug",
+  "color": "1d76db"
+ },
+ {
+  "name": "type:crash",
+  "color": "1d76db"
+ },
+ {
+  "name": "type:performance",
+  "color": "1d76db"
+ },
+ {
+  "name": "type:feature",
+  "color": "1d76db"
+ },
+ {
+  "name": "type:content",
+  "color": "1d76db"
+ },
+ {
+  "name": "type:docs",
+  "color": "1d76db"
+ },
+ {
+  "name": "type:dependencies",
+  "color": "1d76db"
+ },
+ {
+  "name": "area:core",
+  "color": "5319e7"
+ },
+ {
+  "name": "area:renderer",
+  "color": "5319e7"
+ },
+ {
+  "name": "area:physics",
+  "color": "5319e7"
+ },
+ {
+  "name": "area:bus",
+  "color": "5319e7"
+ },
+ {
+  "name": "area:world",
+  "color": "5319e7"
+ },
+ {
+  "name": "area:audio",
+  "color": "5319e7"
+ },
+ {
+  "name": "area:ui",
+  "color": "5319e7"
+ },
+ {
+  "name": "area:editor",
+  "color": "5319e7"
+ },
+ {
+  "name": "area:assets",
+  "color": "5319e7"
+ },
+ {
+  "name": "area:ci",
+  "color": "5319e7"
+ },
+ {
+  "name": "area:website",
+  "color": "5319e7"
+ },
+ {
+  "name": "priority:critical",
+  "color": "b60205"
+ },
+ {
+  "name": "priority:high",
+  "color": "d93f0b"
+ },
+ {
+  "name": "priority:medium",
+  "color": "fbca04"
+ },
+ {
+  "name": "priority:low",
+  "color": "c2e0c6"
+ },
+ {
+  "name": "status:triage",
+  "color": "ededed"
+ },
+ {
+  "name": "status:confirmed",
+  "color": "ededed"
+ },
+ {
+  "name": "status:needs-info",
+  "color": "ededed"
+ },
+ {
+  "name": "status:needs-test-build",
+  "color": "ededed"
+ },
+ {
+  "name": "status:blocked",
+  "color": "ededed"
+ },
+ {
+  "name": "status:stale",
+  "color": "ededed"
+ },
+ {
+  "name": "os:windows",
+  "color": "006b75"
+ },
+ {
+  "name": "os:linux",
+  "color": "006b75"
+ },
+ {
+  "name": "os:macos",
+  "color": "006b75"
+ },
+ {
+  "name": "size:S",
+  "color": "bfd4f2"
+ },
+ {
+  "name": "size:M",
+  "color": "bfd4f2"
+ },
+ {
+  "name": "size:L",
+  "color": "bfd4f2"
+ },
+ {
+  "name": "good first issue",
+  "color": "7057ff"
+ },
+ {
+  "name": "help wanted",
+  "color": "008672"
+ }
+]

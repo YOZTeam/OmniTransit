@@ -1,0 +1,39 @@
+name: "Performance"
+description: "Low frame rate or stutter"
+title: "[Performance]: "
+labels: ["type:performance", "status:triage"]
+body:
+  - type: dropdown
+    id: os
+    attributes:
+      label: "Operating system"
+      options:
+        - "Windows"
+        - "Linux"
+        - "macOS"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "OmniTransit version or commit"
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: "Graphics card and driver"
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: "Resolution and quality preset"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: "Frame rate and where it drops"
+    validations:
+      required: true

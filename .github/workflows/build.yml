@@ -1,0 +1,43 @@
+name: Build packages
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x64 }
+          - { os: ubuntu-24.04-arm, name: linux-arm64 }
+          - { os: windows-latest, name: windows-x64 }
+          - { os: windows-11-arm, name: windows-arm64 }
+          - { os: macos-latest, name: macos-arm64 }
+          - { os: macos-15-intel, name: macos-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release --locked -p omnitransit
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p "dist/OmniTransit"
+          cp LICENSE ASSETS_LICENSE.md THIRD_PARTY_NOTICES.md README.md dist/OmniTransit/
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp target/release/omnitransit.exe dist/OmniTransit/
+            (cd dist && 7z a "OmniTransit-${{ matrix.name }}.zip" OmniTransit >/dev/null)
+          else
+            cp target/release/omnitransit dist/OmniTransit/
+            tar -C dist -czf "dist/OmniTransit-${{ matrix.name }}.tar.gz" OmniTransit
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14

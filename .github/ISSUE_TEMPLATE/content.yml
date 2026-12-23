@@ -1,0 +1,23 @@
+name: "Map or content"
+description: "Map errors, models, sounds"
+title: "[Content]: "
+labels: ["type:content", "status:triage"]
+body:
+  - type: input
+    id: where
+    attributes:
+      label: "Map location or asset"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: "What is wrong or missing?"
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: "References you have the right to share"
+    validations:
+      required: true

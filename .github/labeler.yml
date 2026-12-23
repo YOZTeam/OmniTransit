@@ -1,0 +1,12 @@
+"area:core":
+  - changed-files: [{ any-glob-to-any-file: "crates/omnitransit-core/**" }]
+"area:renderer":
+  - changed-files: [{ any-glob-to-any-file: "crates/omnitransit-render/**" }]
+"area:assets":
+  - changed-files: [{ any-glob-to-any-file: "assets/**" }]
+"area:ci":
+  - changed-files: [{ any-glob-to-any-file: ".github/**" }]
+"area:website":
+  - changed-files: [{ any-glob-to-any-file: "website/**" }]
+"type:docs":
+  - changed-files: [{ any-glob-to-any-file: ["**/*.md"] }]
