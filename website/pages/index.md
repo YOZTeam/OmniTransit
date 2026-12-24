@@ -2,7 +2,7 @@
 
 OmniTransit is a realistic transport simulator written in Rust. It starts with one city bus, then adds trams, trains, ships and aircraft.
 
-**Early development:** there is nothing to drive yet.
+**Early development:** you can drive a placeholder bus around a test track.
 
 ## Version 1
 

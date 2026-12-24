@@ -1,0 +1,187 @@
+//! Keyboard and gamepad, reduced to the same set of actions.
+
+use gilrs::{Axis, Button, EventType, Gilrs};
+use std::collections::HashSet;
+use winit::keyboard::KeyCode;
+
+/// One frame of input. Analogue values are -1..=1 or 0..=1.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Input {
+    pub throttle: f32,
+    pub brake: f32,
+    pub steer: f32,
+    /// Keyboard steering is all or nothing, so it is softened at speed.
+    pub digital_steer: bool,
+    /// Free camera movement: right, up, forward.
+    pub movement: [f32; 3],
+    /// Camera turn and tilt rate.
+    pub look: [f32; 2],
+    /// Camera turn and tilt from a gamepad stick only.
+    pub stick_look: [f32; 2],
+    pub fast: bool,
+    pub parking_brake: bool,
+    pub reverse: bool,
+    pub next_view: bool,
+    pub reset: bool,
+}
+
+impl Input {
+    /// While driving the arrow keys steer, so only the right stick looks.
+    pub fn look_for_driving(&self) -> [f32; 2] {
+        self.stick_look
+    }
+
+    /// Combines two devices; the gamepad's stick wins when it is moved.
+    pub fn merge(self, pad: Self) -> Self {
+        let stick = pad.steer != 0.0;
+        Self {
+            throttle: self.throttle.max(pad.throttle),
+            brake: self.brake.max(pad.brake),
+            steer: if stick { pad.steer } else { self.steer },
+            digital_steer: !stick,
+            movement: self.movement,
+            look: [self.look[0] + pad.look[0], self.look[1] + pad.look[1]],
+            stick_look: pad.look,
+            fast: self.fast,
+            parking_brake: self.parking_brake || pad.parking_brake,
+            reverse: self.reverse || pad.reverse,
+            next_view: self.next_view || pad.next_view,
+            reset: self.reset || pad.reset,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Keyboard {
+    held: HashSet<KeyCode>,
+    pressed: HashSet<KeyCode>,
+}
+
+impl Keyboard {
+    pub fn set(&mut self, code: KeyCode, down: bool, repeat: bool) {
+        if down {
+            self.held.insert(code);
+            if !repeat {
+                self.pressed.insert(code);
+            }
+        } else {
+            self.held.remove(&code);
+        }
+    }
+
+    pub fn release_all(&mut self) {
+        self.held.clear();
+    }
+
+    /// Call once the frame's input has been used.
+    pub fn clear_presses(&mut self) {
+        self.pressed.clear();
+    }
+
+    pub fn read(&self) -> Input {
+        let held = |code| f32::from(u8::from(self.held.contains(&code)));
+        let either = |a, b| held(a).max(held(b));
+        Input {
+            throttle: either(KeyCode::KeyW, KeyCode::ArrowUp),
+            brake: either(KeyCode::KeyS, KeyCode::ArrowDown),
+            steer: either(KeyCode::KeyD, KeyCode::ArrowRight)
+                - either(KeyCode::KeyA, KeyCode::ArrowLeft),
+            digital_steer: true,
+            movement: [
+                held(KeyCode::KeyD) - held(KeyCode::KeyA),
+                held(KeyCode::KeyE) - held(KeyCode::KeyQ),
+                held(KeyCode::KeyW) - held(KeyCode::KeyS),
+            ],
+            look: [
+                held(KeyCode::ArrowRight) - held(KeyCode::ArrowLeft),
+                held(KeyCode::ArrowUp) - held(KeyCode::ArrowDown),
+            ],
+            stick_look: [0.0; 2],
+            fast: self.held.contains(&KeyCode::ShiftLeft),
+            parking_brake: self.pressed.contains(&KeyCode::Space),
+            reverse: self.pressed.contains(&KeyCode::KeyR),
+            next_view: self.pressed.contains(&KeyCode::KeyC),
+            reset: self.pressed.contains(&KeyCode::Backspace),
+        }
+    }
+}
+
+pub struct Gamepad(Option<Gilrs>);
+
+impl Gamepad {
+    pub fn new() -> Self {
+        match Gilrs::new() {
+            Ok(gilrs) => Self(Some(gilrs)),
+            Err(error) => {
+                eprintln!("Gamepads are unavailable: {error}");
+                Self(None)
+            }
+        }
+    }
+
+    pub fn read(&mut self) -> Input {
+        let mut input = Input::default();
+        let Some(gilrs) = &mut self.0 else {
+            return input;
+        };
+        while let Some(event) = gilrs.next_event() {
+            if let EventType::ButtonPressed(button, _) = event.event {
+                match button {
+                    Button::South => input.parking_brake = true,
+                    Button::West => input.reverse = true,
+                    Button::North => input.next_view = true,
+                    Button::Start => input.reset = true,
+                    _ => {}
+                }
+            }
+        }
+        for (_, pad) in gilrs.gamepads() {
+            let trigger = |b| pad.button_data(b).map_or(0.0, |d| d.value());
+            input.throttle = input.throttle.max(trigger(Button::RightTrigger2));
+            input.brake = input.brake.max(trigger(Button::LeftTrigger2));
+            let [look_x, look_y] = &mut input.look;
+            for (value, axis) in [
+                (&mut input.steer, Axis::LeftStickX),
+                (look_x, Axis::RightStickX),
+                (look_y, Axis::RightStickY),
+            ] {
+                let moved = dead_zone(pad.value(axis));
+                if moved.abs() > value.abs() {
+                    *value = moved;
+                }
+            }
+        }
+        input
+    }
+}
+
+/// Ignores the drift of a resting stick.
+fn dead_zone(value: f32) -> f32 {
+    const ZONE: f32 = 0.12;
+    if value.abs() < ZONE {
+        0.0
+    } else {
+        (value.abs() - ZONE).min(1.0 - ZONE) / (1.0 - ZONE) * value.signum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_press_counts_once() {
+        let mut keyboard = Keyboard::default();
+        keyboard.set(KeyCode::Space, true, false);
+        assert!(keyboard.read().parking_brake);
+        keyboard.clear_presses();
+        keyboard.set(KeyCode::Space, true, true);
+        assert!(!keyboard.read().parking_brake);
+    }
+
+    #[test]
+    fn stick_noise_is_ignored() {
+        assert_eq!(dead_zone(0.05), 0.0);
+        assert!((dead_zone(-1.0) + 1.0).abs() < 1e-6);
+    }
+}

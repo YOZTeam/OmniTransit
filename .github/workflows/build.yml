@@ -20,11 +20,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Gamepad headers (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev
       - run: cargo build --release --locked -p omnitransit
       - name: Package
         shell: bash
         run: |
-          mkdir -p "dist/OmniTransit"
+          mkdir -p "dist/OmniTransit/assets"
+          cp -r assets/models dist/OmniTransit/assets/
           cp LICENSE ASSETS_LICENSE.md THIRD_PARTY_NOTICES.md README.md dist/OmniTransit/
           if [[ "$RUNNER_OS" == Windows ]]; then
             cp target/release/omnitransit.exe dist/OmniTransit/

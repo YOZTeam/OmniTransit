@@ -1,6 +1,15 @@
 # Player guide
 
-The guide will grow with the simulator. Driving controls arrive with milestone M2.
+The bus starts with the parking brake on. Press Space, then W to drive.
+
+| Action | Keyboard | Gamepad |
+| --- | --- | --- |
+| Throttle / brake | W / S | Right / left trigger |
+| Steer | A / D | Left stick |
+| Parking brake | Space | A |
+| Drive / reverse | R | X |
+| Camera | C | Y |
+| Back to start | Backspace | Start |
 
 ## Target hardware
 

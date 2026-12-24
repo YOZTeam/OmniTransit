@@ -1,1 +1,7 @@
-//! Renderer built on wgpu. Work starts in milestone M1.
+//! Renderer built on wgpu.
+
+mod renderer;
+pub mod scene;
+pub mod test_scene;
+
+pub use renderer::{Quality, Renderer};

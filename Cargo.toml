@@ -5,10 +5,22 @@ members = ["crates/*", "apps/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.87"
+rust-version = "1.88"
 license-file = "LICENSE"
 repository = "https://github.com/YOZTeam/OmniTransit"
 publish = false
+
+[workspace.dependencies]
+omnitransit-core = { path = "crates/omnitransit-core" }
+omnitransit-render = { path = "crates/omnitransit-render" }
+gilrs = "0.11"
+bytemuck = { version = "1", features = ["derive"] }
+glam = { version = "0.34", features = ["bytemuck"] }
+gltf = "1"
+png = "0.18"
+pollster = "1"
+wgpu = "31"
+winit = "0.30"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
