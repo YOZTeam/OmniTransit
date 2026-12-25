@@ -190,7 +190,7 @@ impl Scene {
 /// Gives every triangle its own vertices and face normal.
 fn flat_normals(vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>) {
     let mut out = Vec::with_capacity(indices.len());
-    for triangle in indices.chunks_exact(3) {
+    for triangle in indices.as_chunks::<3>().0 {
         let corner = |i: usize| vertices[triangle[i] as usize];
         let [a, b, c] = [corner(0), corner(1), corner(2)];
         let pa = Vec3::from(a.position);
@@ -211,7 +211,9 @@ fn to_rgba(image: &gltf::image::Data) -> Texture {
         Format::R8G8B8A8 => image.pixels.clone(),
         Format::R8G8B8 => image
             .pixels
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect(),
         Format::R8 => image.pixels.iter().flat_map(|&v| [v, v, v, 255]).collect(),
