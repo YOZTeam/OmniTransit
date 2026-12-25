@@ -23,6 +23,14 @@ The bus refuses a switch when it is not safe or possible, and says why: doors st
 locked while moving, gears change only when stopped, and with low air pressure the
 brakes stay on.
 
+## The test line
+
+Six stops of line L907 in Mohammedia: Mosquée Mali, Tadla, Gare Routière, El
+Matahine, Gare ONCF and Hopital My Abdellah. The title bar shows the next stop.
+Follow the blue line (G hides it).
+
+Map data © OpenStreetMap contributors, Open Database License.
+
 ## Target hardware
 
 | Level | Target (not yet verified) |

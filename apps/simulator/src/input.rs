@@ -26,6 +26,7 @@ pub struct Input {
     pub power: bool,
     pub cycle_gear: bool,
     pub next_view: bool,
+    pub toggle_guide: bool,
     pub reset: bool,
 }
 
@@ -52,6 +53,7 @@ impl Input {
             power: self.power || pad.power,
             cycle_gear: self.cycle_gear || pad.cycle_gear,
             next_view: self.next_view || pad.next_view,
+            toggle_guide: self.toggle_guide,
             reset: self.reset || pad.reset,
         }
     }
@@ -129,6 +131,7 @@ impl Keyboard {
             power: false,
             cycle_gear: false,
             next_view: self.pressed.contains(&KeyCode::KeyC),
+            toggle_guide: self.pressed.contains(&KeyCode::KeyG),
             reset: self.pressed.contains(&KeyCode::Backspace),
         }
     }

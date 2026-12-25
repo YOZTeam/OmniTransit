@@ -1,0 +1,3 @@
+# Hand edits, read after mohammedia.omap. One command per line:
+#   clear X Z RADIUS      removes buildings near a point
+#   building HEIGHT x,z x,z x,z ...

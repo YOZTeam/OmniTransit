@@ -56,8 +56,23 @@ pub struct Forces {
 pub struct Obstacle {
     pub x: f64,
     pub z: f64,
-    /// Half extents along x and z.
+    /// Half extents along the box's own axes.
     pub half: (f64, f64),
+    /// Turn of the box's first axis from x towards z, in radians.
+    pub angle: f64,
+}
+
+impl Obstacle {
+    /// A thin wall from `a` to `b`, given as (x, z).
+    pub fn wall(a: (f64, f64), b: (f64, f64)) -> Self {
+        let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+        Self {
+            x: (a.0 + b.0) / 2.0,
+            z: (a.1 + b.1) / 2.0,
+            half: (dx.hypot(dz) / 2.0, 0.15),
+            angle: dz.atan2(dx),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -172,10 +187,17 @@ impl Vehicle {
         let (forward, right) = self.axes();
         let (half_width, half_length) = self.spec.half_size;
         let delta = (obstacle.x - self.position.x, obstacle.z - self.position.z);
-        [(1.0, 0.0), (0.0, 1.0), forward, right].iter().all(|axis| {
+        // Most obstacles are far away: rule them out cheaply.
+        let reach = half_length + half_width + obstacle.half.0 + obstacle.half.1;
+        if delta.0.abs() > reach || delta.1.abs() > reach {
+            return false;
+        }
+        let (sin, cos) = obstacle.angle.sin_cos();
+        let (u, v) = ((cos, sin), (-sin, cos));
+        [u, v, forward, right].iter().all(|axis| {
             let dot = |v: (f64, f64)| (v.0 * axis.0 + v.1 * axis.1).abs();
             let body = half_length * dot(forward) + half_width * dot(right);
-            let other = obstacle.half.0 * axis.0.abs() + obstacle.half.1 * axis.1.abs();
+            let other = obstacle.half.0 * dot(u) + obstacle.half.1 * dot(v);
             dot(delta) <= body + other
         })
     }
@@ -227,6 +249,7 @@ mod tests {
             x: 0.0,
             z: -20.0,
             half: (10.0, 0.5),
+            angle: 0.0,
         }];
         let forces = Forces {
             drive: 22_000.0,

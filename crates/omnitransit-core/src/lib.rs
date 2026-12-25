@@ -4,3 +4,4 @@ pub mod bus;
 pub mod camera;
 pub mod position;
 pub mod vehicle;
+pub mod world;

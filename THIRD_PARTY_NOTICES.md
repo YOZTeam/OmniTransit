@@ -12,3 +12,9 @@ Maps are generated from data © [OpenStreetMap contributors](https://www.openstr
 
 ## Code
 Rust dependencies keep their own licenses and are checked against `deny.toml`.
+
+## Map data
+
+`maps/source/` and `assets/maps/` contain data © OpenStreetMap contributors,
+available under the Open Database License 1.0
+(<https://opendatacommons.org/licenses/odbl/1-0/>).

@@ -489,7 +489,7 @@ impl Renderer {
             meshes: true,
             samples,
             depth_write: true,
-            depth_compare: wgpu::CompareFunction::Less,
+            depth_compare: wgpu::CompareFunction::Greater,
             blend: None,
         });
         let blend_pipeline = pipeline(Pass {
@@ -499,7 +499,7 @@ impl Renderer {
             meshes: true,
             samples,
             depth_write: false,
-            depth_compare: wgpu::CompareFunction::Less,
+            depth_compare: wgpu::CompareFunction::Greater,
             blend: Some(wgpu::BlendState::ALPHA_BLENDING),
         });
         let sky_pipeline = pipeline(Pass {
@@ -558,7 +558,7 @@ impl Renderer {
 
         // Everything is drawn relative to the camera, which sits at the origin.
         let projection =
-            directx::perspective(FOV_Y, width as f32 / height.max(1) as f32, 0.2, 2000.0);
+            directx::perspective(FOV_Y, width as f32 / height.max(1) as f32, 2000.0, 0.2);
         let view_proj = projection * look_to_mat4(Vec3::ZERO, camera.forward(), Vec3::Y);
         let sun = Vec3::new(0.45, 0.72, 0.35).normalize();
         let light_view_proj = shadow_matrix(camera, sun, self.quality.shadow_size());
@@ -598,10 +598,10 @@ impl Renderer {
         let Some((_, _, depth, msaa)) = &self.targets else {
             return;
         };
-        let depth_attachment = |view| wgpu::RenderPassDepthStencilAttachment {
+        let depth_attachment = |view, clear| wgpu::RenderPassDepthStencilAttachment {
             view,
             depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Clear(1.0),
+                load: wgpu::LoadOp::Clear(clear),
                 store: wgpu::StoreOp::Store,
             }),
             stencil_ops: None,
@@ -610,7 +610,7 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadows"),
                 color_attachments: &[],
-                depth_stencil_attachment: Some(depth_attachment(&self.shadow_view)),
+                depth_stencil_attachment: Some(depth_attachment(&self.shadow_view, 1.0)),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
@@ -632,7 +632,8 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main"),
                 color_attachments: &[Some(color)],
-                depth_stencil_attachment: Some(depth_attachment(depth)),
+                // Reversed: near is 1, far is 0.
+                depth_stencil_attachment: Some(depth_attachment(depth, 0.0)),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,

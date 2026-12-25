@@ -130,6 +130,7 @@ pub fn track() -> (Scene, Vec<Obstacle>) {
         x: 6.6,
         z: -27.0,
         half: (0.7, 2.0),
+        angle: 0.0,
     });
 
     // Slalom cones on the west straight.
@@ -146,6 +147,7 @@ pub fn track() -> (Scene, Vec<Obstacle>) {
             x: -2.0 * BEND,
             z,
             half: (0.22, 0.22),
+            angle: 0.0,
         });
     }
 
@@ -162,6 +164,7 @@ pub fn track() -> (Scene, Vec<Obstacle>) {
             x,
             z,
             half: (half_x, half_z),
+            angle: 0.0,
         });
     }
 

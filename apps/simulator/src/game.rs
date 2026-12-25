@@ -3,12 +3,14 @@
 use crate::input::Input;
 use glam::{Mat4, Vec3};
 mod cab;
+mod town;
 
 use omnitransit_core::{
     bus::{Action, Bus, Indicator, Selector},
     camera::FlyCamera,
     position::WorldPosition,
     vehicle::{Obstacle, Vehicle, VehicleSpec},
+    world::World,
 };
 use omnitransit_render::{scene::Scene, test_scene};
 use std::{error::Error, ops::Range, path::Path};
@@ -42,15 +44,34 @@ pub struct Game {
     /// Time not yet simulated.
     pending: f32,
     bumped: bool,
+    start: (WorldPosition, f64),
+    town: Option<town::Town>,
 }
 
-fn start_bus() -> Vehicle {
-    Vehicle::new(VehicleSpec::CITY_BUS, WorldPosition::default(), 0.0)
+fn start_bus((position, heading): (WorldPosition, f64)) -> Vehicle {
+    Vehicle::new(VehicleSpec::CITY_BUS, position, heading)
 }
 
 impl Game {
-    pub fn new(model: &Path) -> Result<Self, Box<dyn Error>> {
-        let (mut scene, obstacles) = test_scene::track();
+    /// Drives in the town of `map`, or on the test track without one.
+    pub fn new(model: &Path, map: Option<World>) -> Result<Self, Box<dyn Error>> {
+        let (mut scene, mut obstacles, mut start) = match map {
+            None => {
+                let (scene, obstacles) = test_scene::track();
+                (scene, obstacles, (WorldPosition::default(), 0.0))
+            }
+            Some(_) => (
+                Scene::default(),
+                Vec::new(),
+                (WorldPosition::default(), 0.0),
+            ),
+        };
+        let town = map.map(|world| {
+            obstacles = world.walls();
+            let town = town::Town::new(world, &mut scene);
+            start = town.start();
+            town
+        });
         let first = scene.instances.len();
         scene.load_gltf(model, WorldPosition::default(), 0.0)?;
         let parts = first..scene.instances.len();
@@ -58,26 +79,32 @@ impl Game {
             .iter()
             .map(|i| i.local)
             .collect();
+        let mut free = FlyCamera {
+            position: WorldPosition::new(-18.0, 9.0, 22.0),
+            yaw: 0.7,
+            pitch: -0.3,
+        };
+        free.position.x += start.0.x;
+        free.position.z += start.0.z;
         let mut game = Self {
             scene,
             view: View::Chase,
-            bus: start_bus(),
+            bus: start_bus(start),
             systems: Bus::cold(),
             message: ("", 0.0),
             hover: None,
             obstacles,
             parts,
             rest,
-            free: FlyCamera {
-                position: WorldPosition::new(-18.0, 9.0, 22.0),
-                yaw: 0.7,
-                pitch: -0.3,
-            },
+            free,
             look: [0.0; 2],
             pending: 0.0,
             bumped: false,
+            start,
+            town,
         };
         game.pose();
+        game.follow_town();
         Ok(game)
     }
 
@@ -90,8 +117,16 @@ impl Game {
             };
             self.look = [0.0; 2];
         }
+        if input.toggle_guide
+            && let Some(town) = &mut self.town
+        {
+            town.guide = !town.guide;
+        }
         if input.reset {
-            self.bus = start_bus();
+            self.bus = start_bus(self.start);
+            if let Some(town) = &mut self.town {
+                town.restart();
+            }
             self.systems = Bus::cold();
             self.bumped = false;
         }
@@ -121,7 +156,7 @@ impl Game {
         } else {
             self.free
                 .look(input.look[0] * dt * 1.6, input.look[1] * dt * 1.2);
-            let speed = if input.fast { 40.0 } else { 9.0 };
+            let speed = if input.fast { 120.0 } else { 9.0 };
             self.free.advance(Vec3::from(input.movement), dt * speed);
         }
 
@@ -151,6 +186,7 @@ impl Game {
         }
         self.message.1 = (self.message.1 - dt).max(0.0);
         self.pose();
+        self.follow_town();
     }
 
     /// Operates a switch, from a key, a button or a click.
@@ -234,13 +270,13 @@ impl Game {
             Selector::Neutral => "N".into(),
             Selector::Reverse => "R".into(),
         };
-        let mut parts = vec![
-            "OmniTransit".to_string(),
-            format!("{:.0} km/h", self.bus.speed_kmh()),
+        let mut parts = vec![format!("{:.0} km/h", self.bus.speed_kmh())];
+        parts.extend(self.next_stop());
+        parts.extend([
             gear,
             format!("{:.0} rpm", bus.rpm),
             format!("air {:.1} bar", bus.air),
-        ];
+        ]);
         if let Some(action) = self.hover {
             parts.push(format!("> {}", cab::name(action)));
         }
@@ -261,6 +297,9 @@ impl Game {
         if self.view == View::Free {
             parts.push("free camera (C)".into());
         }
+        if self.town.is_some() {
+            parts.push("map © OpenStreetMap contributors".into());
+        }
         parts.join(" | ")
     }
 }
@@ -270,7 +309,8 @@ mod tests {
     use super::*;
 
     fn game() -> Game {
-        Game::new(&crate::default_model().expect("model in the repository")).expect("loads")
+        let model = crate::default_model().expect("model in the repository");
+        Game::new(&model, None).expect("loads")
     }
 
     fn run(game: &mut Game, input: Input, seconds: f32) {
@@ -344,5 +384,14 @@ mod tests {
             .map(|i| i.name.as_str())
             .collect();
         assert_eq!(names.len(), 4);
+    }
+
+    #[test]
+    fn an_autopilot_can_drive_the_whole_line() {
+        let model = crate::default_model().expect("model in the repository");
+        let map = crate::default_asset("assets/maps/mohammedia.omap").expect("map");
+        let world = crate::load_map(&map).expect("map loads");
+        let mut game = Game::new(&model, Some(world)).expect("loads");
+        game.autopilot_to_the_end().expect("reaches the last stop");
     }
 }

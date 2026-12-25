@@ -1,15 +1,21 @@
-//! OmniTransit M3: start up and drive the placeholder bus from its cab.
+//! OmniTransit M4: drive the placeholder bus on a test line in Mohammedia.
 
 mod game;
 mod input;
 mod offscreen;
 mod window;
 
+use omnitransit_core::world::World;
 use omnitransit_render::Quality;
-use std::{error::Error, path::PathBuf};
+use std::{
+    error::Error,
+    path::{Path, PathBuf},
+};
 
 const HELP: &str = "OmniTransit [options] [bus.glb]
   --low                 settings for weak graphics cards
+  --track               drive on the test track instead of the town
+  --map FILE            drive on another map
   --screenshot FILE     render one frame to a PNG and exit
   --help
 
@@ -18,7 +24,7 @@ To move off: B battery, I engine, wait for air, F drive, Space parking brake.
 Keyboard: W / Up throttle, S / Down brake, A D / Left Right steer,
 F drive, N neutral, R reverse, Space parking brake, O front door, P rear door,
 L headlights, K interior light, Z X indicators, H hazards, C camera,
-Backspace back to the start, Esc quit.
+Backspace back to the start, G guide line, Esc quit.
 Mouse: in the driver's seat click the switches; hold the right button to look.
 Free camera: W A S D move, E / Q up and down, Shift fast, arrows look.
 Gamepad: right trigger throttle, left trigger brake, left stick steer,
@@ -30,6 +36,8 @@ pub struct Options {
     pub quality: Quality,
     pub screenshot: Option<PathBuf>,
     pub model: Option<PathBuf>,
+    pub map: Option<PathBuf>,
+    pub track: bool,
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
@@ -37,12 +45,19 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
         quality: Quality::High,
         screenshot: None,
         model: None,
+        map: None,
+        track: false,
     };
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => return Ok(None),
             "--low" => options.quality = Quality::Low,
+            "--track" => options.track = true,
+            "--map" => {
+                let path = args.next().ok_or("--map needs a file name")?;
+                options.map = Some(path.into());
+            }
             "--screenshot" => {
                 let path = args.next().ok_or("--screenshot needs a file name")?;
                 options.screenshot = Some(path.into());
@@ -55,8 +70,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
 }
 
 /// Looks next to the executable (packages), then in the source tree.
-fn default_model() -> Option<PathBuf> {
-    let relative = "assets/models/placeholder_bus.glb";
+fn default_asset(relative: &str) -> Option<PathBuf> {
     let beside_exe = std::env::current_exe()
         .ok()
         .and_then(|exe| Some(exe.parent()?.join(relative)));
@@ -69,6 +83,28 @@ fn default_model() -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+fn default_model() -> Option<PathBuf> {
+    default_asset("assets/models/placeholder_bus.glb")
+}
+
+/// Reads a map and then the hand edits next to it, if there are any.
+fn load_map(path: &Path) -> Result<World, Box<dyn Error>> {
+    let mut world = World::default();
+    let edits = path.with_extension("edits.omap");
+    for (file, required) in [(path, true), (edits.as_path(), false)] {
+        if required || file.is_file() {
+            let text = std::fs::read_to_string(file)?;
+            world
+                .read(&text)
+                .map_err(|why| format!("{}: {why}", file.display()))?;
+        }
+    }
+    if world.route.len() < 2 || world.stops.is_empty() {
+        return Err("the map has no route or no stops".into());
+    }
+    Ok(world)
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let Some(options) = parse(std::env::args().skip(1))? else {
         println!("{HELP}");
@@ -79,7 +115,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         .clone()
         .or_else(default_model)
         .ok_or("cannot find assets/models/placeholder_bus.glb")?;
-    let game = game::Game::new(&model)?;
+    let map = if options.track {
+        None
+    } else {
+        let path = options
+            .map
+            .clone()
+            .or_else(|| default_asset("assets/maps/mohammedia.omap"))
+            .ok_or("cannot find assets/maps/mohammedia.omap")?;
+        Some(load_map(&path)?)
+    };
+    let game = game::Game::new(&model, map)?;
     match &options.screenshot {
         Some(path) => offscreen::screenshot(path, options.quality, &game),
         None => window::run(options.quality, game),

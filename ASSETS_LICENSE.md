@@ -12,3 +12,10 @@ covered by [CLA.md](CLA.md).
 Third-party assets must be CC0 or CC BY, and listed in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Map data from OpenStreetMap
 stays under the [ODbL](https://opendatacommons.org/licenses/odbl/).
+
+## Exception: map data
+
+The files in `maps/source/` and `assets/maps/` are derived from OpenStreetMap and
+are **not** covered by the licence above or by `LICENSE`. They are under the Open
+Database License 1.0, which lets anyone use and share them, with attribution and
+under the same licence. © OpenStreetMap contributors.
