@@ -55,6 +55,8 @@ pub struct Instance {
     /// Node name from the model file, empty for generated geometry.
     pub name: String,
     pub visible: bool,
+    /// Light given off by the surface itself, as a multiple of its colour.
+    pub glow: f32,
 }
 
 #[derive(Default)]
@@ -83,6 +85,7 @@ impl Scene {
             local,
             name: String::new(),
             visible: true,
+            glow: 0.0,
         });
     }
 

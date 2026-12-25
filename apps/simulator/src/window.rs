@@ -43,6 +43,8 @@ struct App {
     keyboard: Keyboard,
     gamepad: Gamepad,
     looking: bool,
+    /// Mouse position as -1..=1 across and up, while it is over the window.
+    mouse: Option<[f32; 2]>,
     last_frame: Instant,
     frames: u32,
     fps: f32,
@@ -60,6 +62,7 @@ pub fn run(quality: Quality, game: Game) -> Result<(), Box<dyn Error>> {
         keyboard: Keyboard::default(),
         gamepad: Gamepad::new(),
         looking: false,
+        mouse: None,
         last_frame: Instant::now(),
         frames: 0,
         fps: 0.0,
@@ -121,6 +124,20 @@ impl App {
         let input = self.keyboard.read().merge(self.gamepad.read());
         self.game.update(input, dt);
         self.keyboard.clear_presses();
+        let mouse = self.mouse.filter(|_| !self.looking);
+        self.game.point_at(mouse, self.aspect());
+    }
+
+    fn aspect(&self) -> f32 {
+        self.gpu.as_ref().map_or(16.0 / 9.0, |gpu| {
+            gpu.config.width as f32 / gpu.config.height.max(1) as f32
+        })
+    }
+
+    fn click(&mut self) {
+        if let Some(action) = self.mouse.and_then(|at| self.game.pick(at, self.aspect())) {
+            self.game.operate(action);
+        }
     }
 
     fn draw(&mut self) {
@@ -227,6 +244,21 @@ impl ApplicationHandler for App {
                 button: MouseButton::Right,
                 ..
             } => self.set_looking(state == ElementState::Pressed),
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => self.click(),
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(gpu) = &self.gpu {
+                    let size = gpu.window.inner_size();
+                    self.mouse = Some([
+                        (position.x / f64::from(size.width.max(1)) * 2.0 - 1.0) as f32,
+                        (1.0 - position.y / f64::from(size.height.max(1)) * 2.0) as f32,
+                    ]);
+                }
+            }
+            WindowEvent::CursorLeft { .. } => self.mouse = None,
             WindowEvent::RedrawRequested => self.draw(),
             _ => {}
         }

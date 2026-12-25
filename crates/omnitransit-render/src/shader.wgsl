@@ -37,6 +37,7 @@ struct VertexOut {
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
     @location(2) uv: vec2f,
+    @location(3) glow: f32,
 };
 
 @vertex
@@ -48,6 +49,7 @@ fn vs_main(in: VertexIn) -> VertexOut {
     out.position = world.xyz;
     out.normal = mat3x3f(in.n0.xyz, in.n1.xyz, in.n2.xyz) * in.normal;
     out.uv = in.uv;
+    out.glow = in.n0.w;
     return out;
 }
 
@@ -120,6 +122,9 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     let ambient = mix(vec3f(0.16, 0.14, 0.11), vec3f(0.32, 0.42, 0.6), n.y * 0.5 + 0.5);
     color += base.rgb * (1.0 - metallic) * ambient;
     color += f0 * sky_color(reflect(-v, n)) * (1.0 - roughness) * 0.6;
+
+    // The warm tint makes a lit switch stand out from a dark one.
+    color += (base.rgb + vec3f(0.05, 0.025, 0.0)) * in.glow;
 
     let distance = length(in.position);
     let fog = 1.0 - exp(-distance * 0.0022);

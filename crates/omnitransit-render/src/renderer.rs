@@ -32,6 +32,9 @@ impl Quality {
     }
 }
 
+/// Vertical field of view in radians.
+pub const FOV_Y: f32 = 65.0 * std::f32::consts::PI / 180.0;
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct FrameData {
@@ -554,12 +557,8 @@ impl Renderer {
         }
 
         // Everything is drawn relative to the camera, which sits at the origin.
-        let projection = directx::perspective(
-            65f32.to_radians(),
-            width as f32 / height.max(1) as f32,
-            0.2,
-            2000.0,
-        );
+        let projection =
+            directx::perspective(FOV_Y, width as f32 / height.max(1) as f32, 0.2, 2000.0);
         let view_proj = projection * look_to_mat4(Vec3::ZERO, camera.forward(), Vec3::Y);
         let sun = Vec3::new(0.45, 0.72, 0.35).normalize();
         let light_view_proj = shadow_matrix(camera, sun, self.quality.shadow_size());
@@ -586,7 +585,7 @@ impl Renderer {
                 InstanceData {
                     model: model.to_cols_array_2d(),
                     normal: [
-                        normal.x_axis.extend(0.0).to_array(),
+                        normal.x_axis.extend(instance.glow).to_array(),
                         normal.y_axis.extend(0.0).to_array(),
                         normal.z_axis.extend(0.0).to_array(),
                     ],

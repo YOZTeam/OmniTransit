@@ -1,11 +1,12 @@
 //! Keyboard and gamepad, reduced to the same set of actions.
 
 use gilrs::{Axis, Button, EventType, Gilrs};
+use omnitransit_core::bus::Action;
 use std::collections::HashSet;
 use winit::keyboard::KeyCode;
 
 /// One frame of input. Analogue values are -1..=1 or 0..=1.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Input {
     pub throttle: f32,
     pub brake: f32,
@@ -19,8 +20,11 @@ pub struct Input {
     /// Camera turn and tilt from a gamepad stick only.
     pub stick_look: [f32; 2],
     pub fast: bool,
-    pub parking_brake: bool,
-    pub reverse: bool,
+    /// Switches pressed this frame.
+    pub actions: Vec<Action>,
+    /// Gamepad buttons whose meaning depends on the state of the bus.
+    pub power: bool,
+    pub cycle_gear: bool,
     pub next_view: bool,
     pub reset: bool,
 }
@@ -32,8 +36,9 @@ impl Input {
     }
 
     /// Combines two devices; the gamepad's stick wins when it is moved.
-    pub fn merge(self, pad: Self) -> Self {
+    pub fn merge(mut self, pad: Self) -> Self {
         let stick = pad.steer != 0.0;
+        self.actions.extend(pad.actions);
         Self {
             throttle: self.throttle.max(pad.throttle),
             brake: self.brake.max(pad.brake),
@@ -43,13 +48,31 @@ impl Input {
             look: [self.look[0] + pad.look[0], self.look[1] + pad.look[1]],
             stick_look: pad.look,
             fast: self.fast,
-            parking_brake: self.parking_brake || pad.parking_brake,
-            reverse: self.reverse || pad.reverse,
+            actions: self.actions,
+            power: self.power || pad.power,
+            cycle_gear: self.cycle_gear || pad.cycle_gear,
             next_view: self.next_view || pad.next_view,
             reset: self.reset || pad.reset,
         }
     }
 }
+
+/// The key for each switch in the cab.
+pub const KEYS: [(KeyCode, Action); 13] = [
+    (KeyCode::KeyB, Action::Battery),
+    (KeyCode::KeyI, Action::Engine),
+    (KeyCode::KeyF, Action::Drive),
+    (KeyCode::KeyN, Action::Neutral),
+    (KeyCode::KeyR, Action::Reverse),
+    (KeyCode::Space, Action::ParkingBrake),
+    (KeyCode::KeyO, Action::DoorFront),
+    (KeyCode::KeyP, Action::DoorRear),
+    (KeyCode::KeyL, Action::Headlights),
+    (KeyCode::KeyZ, Action::IndicatorLeft),
+    (KeyCode::KeyX, Action::IndicatorRight),
+    (KeyCode::KeyH, Action::Hazards),
+    (KeyCode::KeyK, Action::InteriorLight),
+];
 
 #[derive(Default)]
 pub struct Keyboard {
@@ -98,8 +121,13 @@ impl Keyboard {
             ],
             stick_look: [0.0; 2],
             fast: self.held.contains(&KeyCode::ShiftLeft),
-            parking_brake: self.pressed.contains(&KeyCode::Space),
-            reverse: self.pressed.contains(&KeyCode::KeyR),
+            actions: KEYS
+                .iter()
+                .filter(|(code, _)| self.pressed.contains(code))
+                .map(|&(_, action)| action)
+                .collect(),
+            power: false,
+            cycle_gear: false,
             next_view: self.pressed.contains(&KeyCode::KeyC),
             reset: self.pressed.contains(&KeyCode::Backspace),
         }
@@ -127,8 +155,15 @@ impl Gamepad {
         while let Some(event) = gilrs.next_event() {
             if let EventType::ButtonPressed(button, _) = event.event {
                 match button {
-                    Button::South => input.parking_brake = true,
-                    Button::West => input.reverse = true,
+                    Button::South => input.actions.push(Action::ParkingBrake),
+                    Button::West => input.cycle_gear = true,
+                    Button::Select => input.power = true,
+                    Button::DPadUp => input.actions.push(Action::Headlights),
+                    Button::DPadDown => input.actions.push(Action::Hazards),
+                    Button::DPadLeft => input.actions.push(Action::IndicatorLeft),
+                    Button::DPadRight => input.actions.push(Action::IndicatorRight),
+                    Button::LeftTrigger => input.actions.push(Action::DoorFront),
+                    Button::RightTrigger => input.actions.push(Action::DoorRear),
                     Button::North => input.next_view = true,
                     Button::Start => input.reset = true,
                     _ => {}
@@ -173,10 +208,10 @@ mod tests {
     fn a_key_press_counts_once() {
         let mut keyboard = Keyboard::default();
         keyboard.set(KeyCode::Space, true, false);
-        assert!(keyboard.read().parking_brake);
+        assert_eq!(keyboard.read().actions, [Action::ParkingBrake]);
         keyboard.clear_presses();
         keyboard.set(KeyCode::Space, true, true);
-        assert!(!keyboard.read().parking_brake);
+        assert!(keyboard.read().actions.is_empty());
     }
 
     #[test]

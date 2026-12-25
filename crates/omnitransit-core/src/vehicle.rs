@@ -20,20 +20,10 @@ pub struct VehicleSpec {
     pub rear_axle: f64,
     /// Largest front wheel angle in radians.
     pub max_steer: f64,
-    /// Engine power at the wheels in watts.
-    pub power: f64,
-    /// Largest drive force in newtons.
-    pub drive_force: f64,
-    /// Largest service brake force in newtons.
-    pub brake_force: f64,
     /// Sideways force per radian of slip, per axle, in newtons.
     pub cornering_stiffness: f64,
     /// Tyre friction coefficient on a dry road.
     pub grip: f64,
-    /// Metres per second.
-    pub max_reverse_speed: f64,
-    /// The speed limiter cuts the engine here, in m/s.
-    pub max_speed: f64,
     /// Half width and half length of the body in metres.
     pub half_size: (f64, f64),
 }
@@ -46,32 +36,19 @@ impl VehicleSpec {
         front_axle: 3.4,
         rear_axle: 2.7,
         max_steer: 0.80,
-        power: 200_000.0,
-        drive_force: 22_000.0,
-        brake_force: 75_000.0,
         cornering_stiffness: 280_000.0,
         grip: 0.8,
-        max_reverse_speed: 3.0,
-        max_speed: 25.0,
         half_size: (1.28, 6.0),
     };
 }
 
-/// What the driver is doing.
+/// Forces from the drivetrain and brakes, in newtons.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Controls {
-    /// 0..=1
-    pub throttle: f64,
-    /// 0..=1
+pub struct Forces {
+    /// Positive pushes forward, negative pushes backwards.
+    pub drive: f64,
+    /// Always slows the vehicle; never reverses it.
     pub brake: f64,
-    /// -1 (full left) ..= 1 (full right)
-    pub steer: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Gear {
-    Drive,
-    Reverse,
 }
 
 /// A static box on the ground that the vehicle cannot pass through.
@@ -98,8 +75,6 @@ pub struct Vehicle {
     pub steer_angle: f64,
     /// Total wheel rotation in radians, for drawing.
     pub wheel_angle: f64,
-    pub gear: Gear,
-    pub parking_brake: bool,
 }
 
 impl Vehicle {
@@ -113,25 +88,11 @@ impl Vehicle {
             yaw_rate: 0.0,
             steer_angle: 0.0,
             wheel_angle: 0.0,
-            gear: Gear::Drive,
-            parking_brake: true,
         }
     }
 
     pub fn speed_kmh(&self) -> f64 {
         self.forward_speed.abs() * 3.6
-    }
-
-    /// Switches between drive and reverse. Only works when almost stopped.
-    pub fn toggle_reverse(&mut self) -> bool {
-        if self.forward_speed.abs() > 0.3 {
-            return false;
-        }
-        self.gear = match self.gear {
-            Gear::Drive => Gear::Reverse,
-            Gear::Reverse => Gear::Drive,
-        };
-        true
     }
 
     /// Unit vectors (x, z) pointing forward and right.
@@ -142,9 +103,9 @@ impl Vehicle {
 
     /// Advances by `dt` seconds. Use small fixed steps (about 1/120 s).
     /// Returns true if an obstacle stopped the vehicle.
-    pub fn step(&mut self, controls: Controls, dt: f64, obstacles: &[Obstacle]) -> bool {
+    pub fn step(&mut self, forces: Forces, steer: f64, dt: f64, obstacles: &[Obstacle]) -> bool {
         let before = *self;
-        self.integrate(controls, dt);
+        self.integrate(forces, steer, dt);
         if obstacles.iter().any(|o| self.overlaps(o)) {
             *self = Self {
                 forward_speed: 0.0,
@@ -158,37 +119,18 @@ impl Vehicle {
         false
     }
 
-    fn integrate(&mut self, controls: Controls, dt: f64) {
+    fn integrate(&mut self, forces: Forces, steer: f64, dt: f64) {
         let spec = self.spec;
         // The steering wheel takes time to turn.
-        let target = controls.steer.clamp(-1.0, 1.0) * spec.max_steer;
+        let target = steer.clamp(-1.0, 1.0) * spec.max_steer;
         let max_change = 0.9 * dt;
         self.steer_angle += (target - self.steer_angle).clamp(-max_change, max_change);
 
         let speed = self.forward_speed;
-        let direction = match self.gear {
-            Gear::Drive => 1.0,
-            Gear::Reverse => -1.0,
-        };
-        let too_fast = match self.gear {
-            Gear::Drive => speed >= spec.max_speed,
-            Gear::Reverse => -speed >= spec.max_reverse_speed,
-        };
-        let drive = if too_fast || self.parking_brake {
-            0.0
-        } else {
-            let available = spec.drive_force.min(spec.power / speed.abs().max(1.0));
-            direction * controls.throttle.clamp(0.0, 1.0) * available
-        };
-        let brake = if self.parking_brake {
-            spec.brake_force
-        } else {
-            spec.brake_force * controls.brake.clamp(0.0, 1.0)
-        };
         let drag = 3.6 * speed * speed.abs();
-        let pushed = speed + (drive - drag) / spec.mass * dt;
+        let pushed = speed + (forces.drive - drag) / spec.mass * dt;
         // Brakes and rolling resistance only ever slow the bus, never reverse it.
-        let resist = (brake + 0.008 * spec.mass * GRAVITY) / spec.mass * dt;
+        let resist = (forces.brake + 0.008 * spec.mass * GRAVITY) / spec.mass * dt;
         let mut forward = pushed.signum() * (pushed.abs() - resist).max(0.0);
 
         let wheelbase = spec.front_axle + spec.rear_axle;
@@ -246,45 +188,21 @@ mod tests {
     const DT: f64 = 1.0 / 120.0;
 
     fn bus() -> Vehicle {
-        let mut bus = Vehicle::new(VehicleSpec::CITY_BUS, WorldPosition::default(), 0.0);
-        bus.parking_brake = false;
-        bus
+        Vehicle::new(VehicleSpec::CITY_BUS, WorldPosition::default(), 0.0)
     }
 
-    fn drive(bus: &mut Vehicle, throttle: f64, brake: f64, steer: f64, seconds: f64) {
-        let controls = Controls {
-            throttle,
-            brake,
-            steer,
-        };
+    fn drive(bus: &mut Vehicle, drive: f64, brake: f64, steer: f64, seconds: f64) {
         for _ in 0..(seconds / DT) as usize {
-            bus.step(controls, DT, &[]);
+            bus.step(Forces { drive, brake }, steer, DT, &[]);
         }
-    }
-
-    #[test]
-    fn accelerates_like_a_city_bus_and_has_a_top_speed() {
-        let mut bus = bus();
-        drive(&mut bus, 1.0, 0.0, 0.0, 10.0);
-        assert!(
-            (35.0..60.0).contains(&bus.speed_kmh()),
-            "{}",
-            bus.speed_kmh()
-        );
-        drive(&mut bus, 1.0, 0.0, 0.0, 200.0);
-        assert!(
-            (85.0..91.0).contains(&bus.speed_kmh()),
-            "{}",
-            bus.speed_kmh()
-        );
-        assert!(bus.position.z < -100.0 && bus.position.x.abs() < 1e-6);
     }
 
     #[test]
     fn brakes_to_a_stop_without_creeping() {
         let mut bus = bus();
-        drive(&mut bus, 1.0, 0.0, 0.0, 10.0);
-        drive(&mut bus, 0.0, 1.0, 0.0, 5.0);
+        drive(&mut bus, 20_000.0, 0.0, 0.0, 10.0);
+        assert!(bus.position.z < -30.0 && bus.position.x.abs() < 1e-6);
+        drive(&mut bus, 0.0, 75_000.0, 0.0, 5.0);
         assert_eq!(bus.forward_speed, 0.0);
         let stopped = bus.position;
         drive(&mut bus, 0.0, 0.0, 1.0, 5.0);
@@ -294,31 +212,12 @@ mod tests {
     #[test]
     fn turns_right_and_stays_stable_at_speed() {
         let mut bus = bus();
-        drive(&mut bus, 0.4, 0.0, 1.0, 4.0);
+        drive(&mut bus, 9_000.0, 0.0, 1.0, 4.0);
         assert!(bus.yaw_rate > 0.0 && bus.position.x > 0.0);
-        drive(&mut bus, 1.0, 0.0, 0.0, 15.0);
-        drive(&mut bus, 0.5, 0.0, -0.3, 10.0);
+        drive(&mut bus, 8_000.0, 0.0, 0.0, 15.0);
+        drive(&mut bus, 5_000.0, 0.0, -0.3, 10.0);
         assert!(bus.yaw_rate < 0.0 && bus.yaw_rate > -1.0);
         assert!(bus.side_speed.abs() < 3.0);
-    }
-
-    #[test]
-    fn reverse_needs_a_stop_and_is_slow() {
-        let mut bus = bus();
-        drive(&mut bus, 1.0, 0.0, 0.0, 3.0);
-        assert!(!bus.toggle_reverse());
-        drive(&mut bus, 0.0, 1.0, 0.0, 5.0);
-        assert!(bus.toggle_reverse());
-        drive(&mut bus, 1.0, 0.0, 0.0, 10.0);
-        assert!(bus.forward_speed < 0.0 && bus.forward_speed > -3.1);
-    }
-
-    #[test]
-    fn parking_brake_holds() {
-        let mut bus = bus();
-        bus.parking_brake = true;
-        drive(&mut bus, 1.0, 0.0, 0.0, 3.0);
-        assert_eq!(bus.position, WorldPosition::default());
     }
 
     #[test]
@@ -329,13 +228,13 @@ mod tests {
             z: -20.0,
             half: (10.0, 0.5),
         }];
-        let controls = Controls {
-            throttle: 1.0,
-            ..Controls::default()
+        let forces = Forces {
+            drive: 22_000.0,
+            brake: 0.0,
         };
         let mut hit = false;
         for _ in 0..1200 {
-            hit |= bus.step(controls, DT, &wall);
+            hit |= bus.step(forces, 0.0, DT, &wall);
         }
         assert!(hit && !bus.overlaps(&wall[0]));
         assert!(bus.position.z > -20.0 && bus.position.z < -12.0);

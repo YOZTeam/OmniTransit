@@ -5,6 +5,7 @@ Standard library only. The nose points north (-z); the origin is on the road.
 import json
 import math
 import struct
+import zlib
 from pathlib import Path
 
 MATERIALS = {  # name: (linear RGBA, metallic, roughness)
@@ -12,19 +13,47 @@ MATERIALS = {  # name: (linear RGBA, metallic, roughness)
     "roof": ((0.75, 0.75, 0.73, 1.0), 0.0, 0.5),
     "glass": ((0.02, 0.04, 0.06, 0.82), 0.0, 0.08),
     "rubber": ((0.012, 0.012, 0.012, 1.0), 0.0, 0.9),
-    "lamp": ((0.9, 0.85, 0.6, 1.0), 0.0, 0.2),
+    "floor": ((0.09, 0.09, 0.10, 1.0), 0.0, 0.8),
+    "dash": ((0.035, 0.038, 0.045, 1.0), 0.0, 0.6),
+    "seat": ((0.03, 0.06, 0.22, 1.0), 0.0, 0.9),
+    "lamp_white": ((0.9, 0.85, 0.6, 1.0), 0.0, 0.2),
+    "lamp_amber": ((0.75, 0.28, 0.0, 1.0), 0.0, 0.3),
+    "lamp_red": ((0.45, 0.01, 0.01, 1.0), 0.0, 0.3),
+    "grip": ((0.16, 0.17, 0.19, 1.0), 0.1, 0.45),
+    "needle": ((0.85, 0.08, 0.02, 1.0), 0.0, 0.4),
 }
 
+# The nose points to -z, the driver sits on the left (-x), doors are on the right.
+DOORS = {"front": (-5.55, -4.35), "rear": (-0.25, 1.25)}
+
 BOXES = [  # material, centre, size
-    ("body", (0, 0.90, 0), (2.55, 1.10, 12.0)),
-    ("glass", (0, 2.00, 0), (2.50, 1.10, 11.8)),
+    ("floor", (0, 0.45, 0), (2.50, 0.10, 11.9)),
+    ("body", (-1.24, 0.90, 0), (0.07, 1.10, 12.0)),
+    ("body", (0, 0.90, -5.96), (2.48, 1.10, 0.08)),
+    ("body", (0, 0.90, 5.96), (2.48, 1.10, 0.08)),
+    ("body", (1.24, 0.90, -5.775), (0.07, 1.10, 0.45)),
+    ("body", (1.24, 0.90, -2.30), (0.07, 1.10, 4.10)),
+    ("body", (1.24, 0.90, 3.625), (0.07, 1.10, 4.75)),
+    ("glass", (-1.24, 2.00, 0), (0.03, 1.10, 11.9)),
+    ("glass", (0, 2.00, -5.97), (2.46, 1.10, 0.03)),
+    ("glass", (0, 2.00, 5.97), (2.46, 1.10, 0.03)),
+    ("glass", (1.24, 2.00, -5.775), (0.03, 1.10, 0.45)),
+    ("glass", (1.24, 2.00, -2.30), (0.03, 1.10, 4.10)),
+    ("glass", (1.24, 2.00, 3.625), (0.03, 1.10, 4.75)),
     ("body", (0, 2.68, 0), (2.55, 0.26, 12.0)),
     ("roof", (0, 2.95, 0.6), (2.30, 0.30, 9.0)),
-    ("lamp", (-0.85, 0.75, -6.01), (0.35, 0.18, 0.04)),
-    ("lamp", (0.85, 0.75, -6.01), (0.35, 0.18, 0.04)),
+    ("dash", (-0.62, 0.90, -5.62), (1.20, 0.80, 0.50)),
+    ("seat", (-0.70, 1.05, -4.55), (0.50, 0.12, 0.45)),
+    ("seat", (-0.70, 1.45, -4.28), (0.50, 0.75, 0.10)),
 ]
-BOXES += [("body", (x, 2.00, z), (0.06, 1.12, 0.14))
-          for x in (-1.25, 1.25) for z in (-5.85, -4.2, -2.2, -0.2, 1.8, 3.8, 5.85)]
+BOXES += [("seat", (x, z_y, z), size) for x in (-0.82, 0.82) for z in (-2.6, -1.6, 2.4, 3.4, 4.4)
+          for z_y, size in ((0.95, (0.75, 0.10, 0.45)),)]
+BOXES += [("seat", (x, 1.30, z + 0.24), (0.75, 0.65, 0.08))
+          for x in (-0.82, 0.82) for z in (-2.6, -1.6, 2.4, 3.4, 4.4)]
+BOXES += [("body", (x, 2.00, z), (0.06, 1.12, 0.10))
+          for x, zs in ((-1.25, (-5.92, -4.2, -2.2, -0.2, 1.8, 3.8, 5.92)),
+                        (1.25, (-5.55, -4.35, -2.2, -0.25, 1.25, 3.8, 5.92)))
+          for z in zs]
 BOXES += [("rubber", (0, 0.42, z), (1.9, 0.2, 0.2)) for z in (-3.4, 2.7)]  # axles
 
 # Wheels are separate nodes so the simulator can steer and spin them.
@@ -60,6 +89,126 @@ FACES = [  # normal, then two tangents
 ]
 
 
+# Named parts the simulator animates or lets you click. A part is a list of
+# (material, centre, size) boxes relative to its own pivot.
+PARTS = []
+
+
+def part(name, pivot, boxes, tilt=0.0):
+    PARTS.append((name, pivot, boxes, tilt))
+
+
+# Door leaves: two per door, hinged at the outer edges.
+for door, (z0, z1) in DOORS.items():
+    half = (z1 - z0) / 2
+    for leaf, hinge, side in (("a", z0, 1), ("b", z1, -1)):
+        part(f"door_{door}_{leaf}", (1.24, 0.50, hinge), [
+            ("body", (0, 0.35, side * half / 2), (0.05, 0.70, half - 0.01)),
+            ("glass", (0, 1.38, side * half / 2), (0.03, 1.36, half - 0.01)),
+            ("dash", (0, 1.38, side * (half - 0.03)), (0.06, 1.38, 0.05)),
+        ])
+
+part("lamp_head", (0, 0.75, -6.01), [("lamp_white", (x, 0, 0), (0.35, 0.18, 0.04)) for x in (-0.85, 0.85)])
+part("lamp_tail", (0, 0.95, 6.01), [("lamp_red", (x, 0, 0), (0.25, 0.30, 0.04)) for x in (-0.95, 0.95)])
+for side, x in (("left", -1.15), ("right", 1.15)):
+    part(f"lamp_{side}", (x, 0.75, 0), [("lamp_amber", (0, 0, z), (0.16, 0.16, 0.06)) for z in (-6.02, 6.02)])
+part("lamp_interior", (0, 2.53, 0), [("lamp_white", (x, 0, 0), (0.18, 0.03, 9.0)) for x in (-0.75, 0.75)])
+
+# The dashboard panel is tilted towards the driver. Parts on it use its
+# coordinates: u to the right, v up the panel.
+TILT = -0.95  # radians about x
+PANEL = (-0.63, 1.42, -5.34)
+
+
+def on_panel(u, v, lift=0.0):
+    c, s = math.cos(TILT), math.sin(TILT)
+    return (PANEL[0] + u, PANEL[1] + v * c - lift * s, PANEL[2] + v * s + lift * c)
+
+
+part("panel", PANEL, [("dash", (0, 0, -0.03), (1.14, 0.46, 0.05))], TILT)
+
+# name, label, u, v
+SWITCHES = [
+    ("battery", "BAT", -0.50, 0.12), ("engine", "ENG", -0.41, 0.12),
+    ("headlights", "HEAD", -0.50, 0.02), ("interior", "INT", -0.41, 0.02),
+    ("left", "<", -0.50, -0.08), ("right", ">", -0.41, -0.08), ("hazards", "HAZ", -0.455, -0.17),
+    ("drive", "D", 0.32, 0.12), ("neutral", "N", 0.41, 0.12), ("reverse", "R", 0.50, 0.12),
+    ("door_front", "DR1", 0.32, 0.02), ("door_rear", "DR2", 0.41, 0.02), ("parking", "P", 0.41, -0.08),
+]
+
+# name, label, u, v
+GAUGES = [("speed", "KMH", -0.11, 0.09), ("rpm", "RPM", 0.11, 0.09), ("air", "AIR", 0.20, -0.09)]
+for name, _, u, v in GAUGES:
+    part(f"needle_{name}", on_panel(u, v, 0.012), [("needle", (0, 0.032, 0), (0.007, 0.075, 0.004))], TILT)
+
+# A ring of short bars around a hub.
+part("steering_wheel", (-0.70, 1.24, -5.08), [
+    ("grip", (0.23 * math.cos(a), 0.23 * math.sin(a), 0), (0.05, 0.05, 0.03))
+    for a in (2 * math.pi * i / 28 for i in range(28))
+] + [("grip", (0, 0, 0), (0.44, 0.035, 0.02)), ("grip", (0, -0.11, 0), (0.05, 0.22, 0.02))], -0.75)
+
+FONT = {  # 3x5 pixels, one int per row
+    "A": (2, 5, 7, 5, 5), "B": (6, 5, 6, 5, 6), "D": (6, 5, 5, 5, 6), "E": (7, 4, 6, 4, 7),
+    "G": (3, 4, 5, 5, 3), "H": (5, 5, 7, 5, 5), "I": (7, 2, 2, 2, 7), "K": (5, 5, 6, 5, 5),
+    "M": (5, 7, 7, 5, 5), "N": (6, 5, 5, 5, 5), "P": (6, 5, 6, 4, 4), "R": (6, 5, 6, 5, 5),
+    "T": (7, 2, 2, 2, 2), "Z": (7, 1, 2, 4, 7), "1": (2, 6, 2, 2, 7), "2": (6, 1, 2, 4, 7),
+    "<": (1, 2, 4, 2, 1), ">": (4, 2, 1, 2, 4),
+}
+
+
+def label_png(text, size=64, dial=False):
+    """A square texture: white text on dark, with tick marks for a gauge."""
+    pixels = [[(28, 30, 36)] * size for _ in range(size)]
+    scale = max(1, min(6, (size - 8) // (4 * len(text))))
+    if dial:
+        scale = 2
+        for i in range(11):
+            angle = math.radians(225 - i * 27)
+            for r in range(24, 30):
+                pixels[int(32 - r * math.sin(angle))][int(32 + r * math.cos(angle))] = (235, 235, 230)
+    left = (size - (4 * len(text) - 1) * scale) // 2
+    top = 42 if dial else (size - 5 * scale) // 2
+    for n, letter in enumerate(text):
+        for row, bits in enumerate(FONT[letter]):
+            for col in range(3):
+                if bits & (4 >> col):
+                    for y in range(scale):
+                        for x in range(scale):
+                            pixels[top + row * scale + y][left + (n * 4 + col) * scale + x] = (240, 240, 232)
+    raw = b"".join(b"\0" + b"".join(bytes(p) for p in row) for row in pixels)
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def quad(width, height):
+    """A rectangle in the x/y plane facing +z, with texture coordinates."""
+    x, y = width / 2, height / 2
+    positions = [(-x, -y, 0), (x, -y, 0), (x, y, 0), (-x, y, 0)]
+    return positions, [(0, 0, 1)] * 4, [0, 1, 2, 0, 2, 3], [(0, 1), (1, 1), (1, 0), (0, 0)]
+
+
+def box_geometry(boxes):
+    positions, normals, indices = [], [], []
+    for centre, size in boxes:
+        for normal, u, v in FACES:
+            base = len(positions)
+            for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                positions.append(tuple(
+                    centre[i] + (normal[i] + u[i] * a + v[i] * b) * size[i] / 2 for i in range(3)))
+                normals.append(normal)
+            indices += [base + i for i in (0, 1, 2, 0, 2, 3)]
+    return positions, normals, indices
+
+
+def tilted(angle):
+    """A rotation about x as a glTF quaternion."""
+    return [math.sin(angle / 2), 0.0, 0.0, math.cos(angle / 2)]
+
+
 def main():
     blob = bytearray()
     views, accessors = [], []
@@ -74,37 +223,63 @@ def main():
         accessors.append(accessor)
         return len(accessors) - 1
 
-    def primitive(positions, normals, indices, material):
-        pack = lambda rows: b"".join(struct.pack("<3f", *r) for r in rows)
+    def primitive(positions, normals, indices, material, uvs=None):
+        pack = lambda rows: b"".join(struct.pack(f"<{len(rows[0])}f", *r) for r in rows)
         bounds = ([min(p[i] for p in positions) for i in range(3)],
                   [max(p[i] for p in positions) for i in range(3)])
+        attributes = {
+            "POSITION": add(pack(positions), 34962, 5126, "VEC3", len(positions), bounds),
+            "NORMAL": add(pack(normals), 34962, 5126, "VEC3", len(normals)),
+        }
+        if uvs:
+            attributes["TEXCOORD_0"] = add(pack(uvs), 34962, 5126, "VEC2", len(uvs))
         return {
-            "attributes": {
-                "POSITION": add(pack(positions), 34962, 5126, "VEC3", len(positions), bounds),
-                "NORMAL": add(pack(normals), 34962, 5126, "VEC3", len(normals)),
-            },
+            "attributes": attributes,
             "indices": add(struct.pack(f"<{len(indices)}H", *indices), 34963, 5123, "SCALAR", len(indices)),
             "material": material,
         }
 
-    # One node per material, so the windows can be hidden in the driver's view.
-    meshes, nodes = [], []
-    for index, name in enumerate(MATERIALS):
-        positions, normals, indices = [], [], []
-        for material, centre, size in BOXES:
-            if material != name:
-                continue
-            for normal, u, v in FACES:
-                base = len(positions)
-                for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-                    positions.append(tuple(
-                        centre[i] + (normal[i] + u[i] * a + v[i] * b) * size[i] / 2 for i in range(3)))
-                    normals.append(normal)
-                indices += [base + i for i in (0, 1, 2, 0, 2, 3)]
-        nodes.append({"mesh": len(meshes), "name": name})
-        meshes.append({"primitives": [primitive(positions, normals, indices, index)]})
-
     names = list(MATERIALS)
+    meshes, nodes, images, extra_materials = [], [], [], []
+
+    def node(name, primitives, translation=(0, 0, 0), tilt=0.0):
+        nodes.append({"mesh": len(meshes), "name": name, "translation": list(translation),
+                      "rotation": tilted(tilt)})
+        meshes.append({"primitives": primitives})
+
+    def labelled(name, label, translation, size, dial=False):
+        data = label_png(label, dial=dial)
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data)})
+        blob.extend(data)
+        blob.extend(b"\0" * (-len(blob) % 4))
+        images.append({"bufferView": len(views) - 1, "mimeType": "image/png"})
+        extra_materials.append({
+            "name": name,
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": len(images) - 1},
+                                     "metallicFactor": 0.0, "roughnessFactor": 0.9}})
+        positions, normals, indices, uvs = quad(size, size)
+        material = len(names) + len(extra_materials) - 1
+        node(name, [primitive(positions, normals, indices, material, uvs)], translation, TILT)
+
+    # One node per material, so the windows can be hidden in the driver's view.
+    for index, name in enumerate(names):
+        boxes = [(centre, size) for material, centre, size in BOXES if material == name]
+        if boxes:
+            node(name, [primitive(*box_geometry(boxes), index)])
+
+    for name, pivot, boxes, tilt in PARTS:
+        primitives = []
+        for index, material in enumerate(names):
+            mine = [(centre, size) for m, centre, size in boxes if m == material]
+            if mine:
+                primitives.append(primitive(*box_geometry(mine), index))
+        node(name, primitives, pivot, tilt)
+
+    for name, label, u, v in SWITCHES:
+        labelled(f"sw_{name}", label, on_panel(u, v, 0.008), 0.075)
+    for name, label, u, v in GAUGES:
+        labelled(f"dial_{name}", label, on_panel(u, v, 0.004), 0.19 if name != "air" else 0.14, dial=True)
+
     tyre = len(meshes)
     meshes.append({"primitives": [primitive(*wheel(), names.index("rubber"))]})
     hub = len(meshes)
@@ -122,7 +297,9 @@ def main():
         "materials": [
             {"name": n, "alphaMode": "BLEND" if c[3] < 1 else "OPAQUE",
              "pbrMetallicRoughness": {"baseColorFactor": c, "metallicFactor": m, "roughnessFactor": r}}
-            for n, (c, m, r) in MATERIALS.items()],
+            for n, (c, m, r) in MATERIALS.items()] + extra_materials,
+        "images": images,
+        "textures": [{"source": i} for i in range(len(images))],
         "buffers": [{"byteLength": len(blob)}],
         "bufferViews": views,
         "accessors": accessors,

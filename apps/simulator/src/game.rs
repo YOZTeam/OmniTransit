@@ -2,10 +2,13 @@
 
 use crate::input::Input;
 use glam::{Mat4, Vec3};
+mod cab;
+
 use omnitransit_core::{
+    bus::{Action, Bus, Indicator, Selector},
     camera::FlyCamera,
     position::WorldPosition,
-    vehicle::{Controls, Gear, Obstacle, Vehicle, VehicleSpec},
+    vehicle::{Obstacle, Vehicle, VehicleSpec},
 };
 use omnitransit_render::{scene::Scene, test_scene};
 use std::{error::Error, ops::Range, path::Path};
@@ -24,6 +27,11 @@ pub struct Game {
     pub scene: Scene,
     pub view: View,
     bus: Vehicle,
+    pub systems: Bus,
+    /// Why the last switch did nothing, and for how much longer to say so.
+    message: (&'static str, f32),
+    /// The switch under the mouse.
+    hover: Option<Action>,
     obstacles: Vec<Obstacle>,
     /// The scene instances that make up the bus, and their resting transforms.
     parts: Range<usize>,
@@ -54,6 +62,9 @@ impl Game {
             scene,
             view: View::Chase,
             bus: start_bus(),
+            systems: Bus::cold(),
+            message: ("", 0.0),
+            hover: None,
             obstacles,
             parts,
             rest,
@@ -81,15 +92,27 @@ impl Game {
         }
         if input.reset {
             self.bus = start_bus();
+            self.systems = Bus::cold();
             self.bumped = false;
         }
         let driving = self.view != View::Free;
         if driving {
-            if input.parking_brake {
-                self.bus.parking_brake = !self.bus.parking_brake;
+            for &action in &input.actions {
+                self.operate(action);
             }
-            if input.reverse {
-                self.bus.toggle_reverse();
+            if input.power {
+                self.operate(if self.systems.battery {
+                    Action::Engine
+                } else {
+                    Action::Battery
+                });
+            }
+            if input.cycle_gear {
+                self.operate(match self.systems.selector {
+                    Selector::Neutral => Action::Drive,
+                    Selector::Drive => Action::Reverse,
+                    Selector::Reverse => Action::Neutral,
+                });
             }
             self.look(
                 input.look_for_driving()[0] * dt * 1.8,
@@ -109,27 +132,34 @@ impl Game {
             if input.digital_steer {
                 steer /= 1.0 + (self.bus.forward_speed / 11.0).powi(2);
             }
-            let controls = if driving {
-                Controls {
-                    throttle: f64::from(input.throttle),
-                    brake: f64::from(input.brake),
-                    steer,
-                }
+            // Nobody at the wheel in free view: hold the brake.
+            let (throttle, brake) = if driving {
+                (f64::from(input.throttle), f64::from(input.brake))
             } else {
-                // Nobody is at the wheel: hold the brake.
-                Controls {
-                    brake: 1.0,
-                    ..Controls::default()
-                }
+                (0.0, 1.0)
             };
-            let hit = self.bus.step(controls, f64::from(STEP), &self.obstacles);
+            let speed = self.bus.forward_speed;
+            let forces = self.systems.step(speed, throttle, brake, f64::from(STEP));
+            let hit = self
+                .bus
+                .step(forces, steer, f64::from(STEP), &self.obstacles);
             if hit {
                 self.bumped = true;
             } else if self.bus.forward_speed.abs() > 1.0 {
                 self.bumped = false;
             }
         }
+        self.message.1 = (self.message.1 - dt).max(0.0);
         self.pose();
+    }
+
+    /// Operates a switch, from a key, a button or a click.
+    pub fn operate(&mut self, action: Action) {
+        if let Err(why) = self.systems.apply(action, self.bus.forward_speed) {
+            self.message = (why, 3.0);
+        } else {
+            self.message.1 = 0.0;
+        }
     }
 
     /// Turns the camera of the current view.
@@ -139,28 +169,6 @@ impl Game {
         } else {
             self.look[0] += turn;
             self.look[1] = (self.look[1] + tilt).clamp(-0.7, 0.7);
-        }
-    }
-
-    /// Moves the bus model to match the physics.
-    fn pose(&mut self) {
-        let heading = Mat4::from_rotation_y(-self.bus.heading as f32);
-        let steer = Mat4::from_rotation_y(-self.bus.steer_angle as f32);
-        let spin = Mat4::from_rotation_x(-self.bus.wheel_angle as f32);
-        let driver = self.view == View::Driver;
-        for (instance, rest) in self.scene.instances[self.parts.clone()]
-            .iter_mut()
-            .zip(&self.rest)
-        {
-            let turn = match instance.name.as_str() {
-                "wheel_fl" | "wheel_fr" => steer * spin,
-                "wheel_rl" | "wheel_rr" => spin,
-                _ => Mat4::IDENTITY,
-            };
-            instance.position = self.bus.position;
-            instance.local = heading * *rest * turn;
-            // The tinted windows would darken the whole view from the seat.
-            instance.visible = !(driver && instance.name == "glass");
         }
     }
 
@@ -179,9 +187,9 @@ impl Game {
         match self.view {
             View::Free => self.free,
             View::Driver => FlyCamera {
-                position: self.on_bus(Vec3::new(-0.55, 2.15, -4.7)),
+                position: self.on_bus(cab::EYE),
                 yaw,
-                pitch: self.look[1] - 0.06,
+                pitch: self.look[1] - 0.36,
             },
             View::Chase => {
                 let mut camera = FlyCamera {
@@ -198,23 +206,62 @@ impl Game {
         }
     }
 
+    /// What to do next to get the bus moving.
+    fn hint(&self) -> Option<&'static str> {
+        let bus = &self.systems;
+        Some(if !bus.battery {
+            "Battery: B"
+        } else if !bus.engine {
+            "Engine: I"
+        } else if bus.doors_open() {
+            "Close the doors: O / P"
+        } else if bus.air < omnitransit_core::bus::SPRING_PRESSURE {
+            "Wait for air pressure"
+        } else if bus.selector == Selector::Neutral {
+            "Drive: F"
+        } else if bus.parking_brake {
+            "Release the parking brake: Space"
+        } else {
+            return None;
+        })
+    }
+
     /// One line for the window title.
     pub fn status(&self) -> String {
-        let gear = match self.bus.gear {
-            Gear::Drive => "D",
-            Gear::Reverse => "R",
+        let bus = &self.systems;
+        let gear = match bus.selector {
+            Selector::Drive => format!("D{}", bus.gear),
+            Selector::Neutral => "N".into(),
+            Selector::Reverse => "R".into(),
         };
-        let mut text = format!("OmniTransit | {:.0} km/h | {gear}", self.bus.speed_kmh());
-        if self.bus.parking_brake {
-            text.push_str(" | PARKING BRAKE (Space)");
+        let mut parts = vec![
+            "OmniTransit".to_string(),
+            format!("{:.0} km/h", self.bus.speed_kmh()),
+            gear,
+            format!("{:.0} rpm", bus.rpm),
+            format!("air {:.1} bar", bus.air),
+        ];
+        if let Some(action) = self.hover {
+            parts.push(format!("> {}", cab::name(action)));
+        }
+        if self.message.1 > 0.0 {
+            parts.push(self.message.0.into());
+        } else if let Some(hint) = self.hint() {
+            parts.push(hint.into());
+        }
+        match bus.indicator {
+            _ if bus.hazards => parts.push("HAZARDS".into()),
+            Indicator::Left => parts.push("< LEFT".into()),
+            Indicator::Right => parts.push("RIGHT >".into()),
+            Indicator::Off => {}
         }
         if self.bumped {
-            text.push_str(" | BUMP");
+            parts.push("BUMP".into());
         }
         if self.view == View::Free {
-            text.push_str(" | free camera (C)");
+            parts.push("free camera (C)".into());
         }
-        text
+        parts.join(" | ")
     }
 }
 
@@ -228,25 +275,58 @@ mod tests {
 
     fn run(game: &mut Game, input: Input, seconds: f32) {
         for _ in 0..(seconds * 60.0) as usize {
-            game.update(input, 1.0 / 60.0);
+            game.update(input.clone(), 1.0 / 60.0);
+        }
+    }
+
+    fn press(actions: &[Action]) -> Input {
+        Input {
+            actions: actions.to_vec(),
+            ..Input::default()
         }
     }
 
     #[test]
-    fn drives_off_after_releasing_the_parking_brake() {
+    fn drives_off_after_the_start_up_routine() {
         let mut game = game();
-        let release = Input {
-            parking_brake: true,
-            ..Input::default()
-        };
-        game.update(release, 1.0 / 60.0);
+        game.update(press(&[Action::Battery, Action::Engine]), 1.0 / 60.0);
+        run(&mut game, Input::default(), 20.0);
+        game.update(press(&[Action::Drive, Action::ParkingBrake]), 1.0 / 60.0);
         let throttle = Input {
             throttle: 1.0,
             ..Input::default()
         };
-        run(&mut game, throttle, 5.0);
-        assert!(game.bus.position.z < -10.0);
-        assert!(game.status().contains("km/h | D"));
+        run(&mut game, throttle, 8.0);
+        assert!(game.bus.position.z < -10.0, "{}", game.status());
+        assert!(game.systems.gear > 1);
+    }
+
+    #[test]
+    fn a_refused_switch_says_why() {
+        let mut game = game();
+        game.operate(Action::Engine);
+        assert!(game.status().contains("battery"));
+    }
+
+    #[test]
+    fn every_switch_in_the_cab_can_be_clicked() {
+        let mut game = game();
+        game.view = View::Driver;
+        game.update(Input::default(), 1.0 / 60.0);
+        let camera = game.camera();
+        for (node, action) in cab::SWITCHES {
+            let instance = game
+                .scene
+                .instances
+                .iter()
+                .find(|i| i.name == node)
+                .unwrap_or_else(|| panic!("{node} is missing from the model"));
+            let centre = instance.local.transform_point3(Vec3::ZERO)
+                + Vec3::from(instance.position.relative_to(camera.position));
+            let [x, y] = cab::project(&camera, centre, 16.0 / 9.0);
+            assert!(x.abs() < 1.0 && y.abs() < 1.0, "{node} is off screen");
+            assert_eq!(game.pick([x, y], 16.0 / 9.0), Some(action), "{node}");
+        }
     }
 
     #[test]

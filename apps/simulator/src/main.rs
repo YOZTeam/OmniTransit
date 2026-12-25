@@ -1,4 +1,4 @@
-//! OmniTransit M2: drive the placeholder bus around a test track.
+//! OmniTransit M3: start up and drive the placeholder bus from its cab.
 
 mod game;
 mod input;
@@ -13,12 +13,18 @@ const HELP: &str = "OmniTransit [options] [bus.glb]
   --screenshot FILE     render one frame to a PNG and exit
   --help
 
+To move off: B battery, I engine, wait for air, F drive, Space parking brake.
+
 Keyboard: W / Up throttle, S / Down brake, A D / Left Right steer,
-Space parking brake, R drive or reverse (when stopped), C camera,
-Backspace back to the start, right mouse button look, Esc quit.
+F drive, N neutral, R reverse, Space parking brake, O front door, P rear door,
+L headlights, K interior light, Z X indicators, H hazards, C camera,
+Backspace back to the start, Esc quit.
+Mouse: in the driver's seat click the switches; hold the right button to look.
 Free camera: W A S D move, E / Q up and down, Shift fast, arrows look.
 Gamepad: right trigger throttle, left trigger brake, left stick steer,
-right stick look, A parking brake, X drive or reverse, Y camera, Start reset.";
+right stick look, Back battery then engine, X drive / reverse / neutral,
+A parking brake, bumpers doors, d-pad indicators, lights and hazards,
+Y camera, Start reset.";
 
 pub struct Options {
     pub quality: Quality,

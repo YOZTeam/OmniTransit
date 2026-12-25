@@ -6,8 +6,8 @@
 A realistic transport simulator written in Rust: buses first, then trams, trains,
 ships and aircraft.
 
-**Status:** early development (milestone M2). You can drive a placeholder bus
-around a test track.
+**Status:** early development (milestone M3). You can start up a placeholder bus
+from its 3D cab and drive it around a test track.
 
 ## Build
 
@@ -20,18 +20,27 @@ On Linux, install the gamepad headers first: `sudo apt install libudev-dev`.
 Add `-- --low` for weak graphics cards, `-- my_bus.glb` to try another model, or
 `-- --screenshot shot.png` to save one frame.
 
+To move off: battery, engine, wait for the air pressure, Drive, release the
+parking brake, then throttle. The window title shows the next step.
+
 | Action | Keyboard | Gamepad |
 | --- | --- | --- |
+| Battery / engine | B / I | Back (battery first, then engine) |
+| Drive / neutral / reverse | F / N / R | X (cycles) |
+| Parking brake | Space | A |
 | Throttle / brake | W / S or Up / Down | Right / left trigger |
 | Steer | A / D or Left / Right | Left stick |
-| Parking brake | Space | A |
-| Drive / reverse (when stopped) | R | X |
+| Front / rear door | O / P | Left / right bumper |
+| Indicators | Z / X | D-pad left / right |
+| Headlights / hazards | L / H | D-pad up / down |
+| Interior light | K | |
 | Change camera | C | Y |
+| Use a cab switch | Left click (driver's seat) | |
 | Look around | Right mouse button | Right stick |
 | Back to start | Backspace | Start |
 
-The bus starts with the parking brake on. In the free camera, W A S D move,
-E / Q go up and down, Shift is fast and the arrows look.
+In the free camera, W A S D move, E / Q go up and down, Shift is fast and the
+arrows look.
 
 ## Plan
 
