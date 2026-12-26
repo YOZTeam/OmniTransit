@@ -72,5 +72,12 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Source-available, **not open source**. You may contribute, but you may not publish
-your own edition. See [LICENSE](LICENSE) and [ASSETS_LICENSE.md](ASSETS_LICENSE.md).
+Copyright (C) 2026 YOZTeam and contributors.
+
+The code is free software under the
+[GNU Affero General Public License, version 3 only](LICENSE) (AGPL-3.0-only).
+You may use, study, change and share it, including your own edition, as long as
+you share its source under the same licence. It comes without any warranty.
+
+Models, textures and sounds have their own terms, see
+[ASSETS_LICENSE.md](ASSETS_LICENSE.md). Map data is from OpenStreetMap (ODbL).

@@ -10,7 +10,9 @@
 
 Issues and pull requests are written in English.
 
-- Do not copy GPL or AGPL code, including from other simulators.
+- Code is accepted under [AGPL-3.0-only](LICENSE). You may reuse code from other
+  projects only if its licence is compatible: keep its copyright notices and list
+  it in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Do not add content from commercial games, or real manufacturer logos and liveries
   without written permission.
 - New assets must follow [ASSETS_LICENSE.md](ASSETS_LICENSE.md).
