@@ -1,11 +1,11 @@
-//! OmniTransit M4: drive the placeholder bus on a test line in Mohammedia.
+//! OmniTransit M5: work a timetabled trip on a test line in Mohammedia.
 
 mod game;
 mod input;
 mod offscreen;
 mod window;
 
-use omnitransit_core::world::World;
+use omnitransit_core::world::{self, World};
 use omnitransit_render::Quality;
 use std::{
     error::Error,
@@ -16,6 +16,7 @@ const HELP: &str = "OmniTransit [options] [bus.glb]
   --low                 settings for weak graphics cards
   --track               drive on the test track instead of the town
   --map FILE            drive on another map
+  --time HH:MM          take the first departure from this time
   --screenshot FILE     render one frame to a PNG and exit
   --help
 
@@ -24,11 +25,13 @@ To move off: B battery, I engine, wait for air, F drive, Space parking brake.
 Keyboard: W / Up throttle, S / Down brake, A D / Left Right steer,
 F drive, N neutral, R reverse, Space parking brake, O front door, P rear door,
 L headlights, K interior light, Z X indicators, H hazards, C camera,
-Backspace back to the start, G guide line, Esc quit.
+Backspace restarts the trip (or starts the next one), G guide line, Esc quit.
+Tickets: 1, 2, 3 count out 1, 5 and 10 DH, Enter gives the change, 0 starts again.
 Mouse: in the driver's seat click the switches; hold the right button to look.
 Free camera: W A S D move, E / Q up and down, Shift fast, arrows look.
 Gamepad: right trigger throttle, left trigger brake, left stick steer,
-right stick look, Back battery then engine, X drive / reverse / neutral,
+right stick look, Back battery then engine, d-pad left / right / up count
+change and down gives it, X drive / reverse / neutral,
 A parking brake, bumpers doors, d-pad indicators, lights and hazards,
 Y camera, Start reset.";
 
@@ -38,6 +41,8 @@ pub struct Options {
     pub model: Option<PathBuf>,
     pub map: Option<PathBuf>,
     pub track: bool,
+    /// Minutes after midnight.
+    pub time: u32,
 }
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
@@ -47,6 +52,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
         model: None,
         map: None,
         track: false,
+        time: 0,
     };
     let mut args = args;
     while let Some(arg) = args.next() {
@@ -57,6 +63,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
             "--map" => {
                 let path = args.next().ok_or("--map needs a file name")?;
                 options.map = Some(path.into());
+            }
+            "--time" => {
+                options.time = world::time_of_day(args.next().as_deref())?;
             }
             "--screenshot" => {
                 let path = args.next().ok_or("--screenshot needs a file name")?;
@@ -125,7 +134,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             .ok_or("cannot find assets/maps/mohammedia.omap")?;
         Some(load_map(&path)?)
     };
-    let game = game::Game::new(&model, map)?;
+    let departure = map
+        .as_ref()
+        .map_or(0, |world| world.timetable.departure_from(options.time));
+    let game = game::Game::new(&model, map, departure)?;
     match &options.screenshot {
         Some(path) => offscreen::screenshot(path, options.quality, &game),
         None => window::run(options.quality, game),

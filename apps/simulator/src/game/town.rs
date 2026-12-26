@@ -13,7 +13,7 @@ const DRAW_DISTANCE: f64 = 900.0;
 const AT_STOP: f64 = 12.0;
 
 pub struct Town {
-    world: World,
+    pub(super) world: World,
     tiles: Vec<Tile>,
     stop_distances: Vec<f64>,
     /// Metres of the route behind the bus.
@@ -53,6 +53,20 @@ impl Town {
 }
 
 impl Game {
+    /// The stop being driven to, and the metres left to it.
+    pub(super) fn stop_ahead(&self) -> Option<(usize, f64)> {
+        let town = self.town.as_ref()?;
+        Some((town.next, town.stop_distances[town.next] - town.progress))
+    }
+
+    /// The stop the bus is standing at, if it is.
+    pub(super) fn standing_at(&self) -> Option<usize> {
+        let (stop, left) = self.stop_ahead()?;
+        let town = self.town.as_ref()?;
+        (!town.off_route && left.abs() <= AT_STOP && self.bus.forward_speed.abs() < 0.3)
+            .then_some(stop)
+    }
+
     pub(super) fn follow_town(&mut self) {
         let camera = self.camera().position;
         let Some(town) = &mut self.town else { return };
@@ -94,8 +108,10 @@ impl Game {
 
 #[cfg(test)]
 impl Game {
-    /// Steers along the route at town speed, failing on the first collision.
-    pub fn autopilot_to_the_end(&mut self) -> Result<(), String> {
+    /// Drives the whole trip, serving every stop and failing on the first
+    /// collision. Returns the score.
+    pub fn autopilot_to_the_end(&mut self) -> Result<u32, String> {
+        use crate::input::Input;
         use omnitransit_core::{bus::Action, vehicle::Forces};
         const DT: f64 = 1.0 / 60.0;
         for action in [Action::Battery, Action::Engine] {
@@ -106,14 +122,36 @@ impl Game {
         }
         self.operate(Action::Drive);
         self.operate(Action::ParkingBrake);
-        for _ in 0..60 * 900 {
+        for _ in 0..60 * 1800 {
             self.follow_town();
-            let town = self.town.as_ref().ok_or("no town")?;
-            if town.next + 1 == town.world.stops.len()
-                && town.progress + AT_STOP >= *town.stop_distances.last().ok_or("no stops")?
-            {
-                return Ok(());
+            if let Some(report) = self.finished_report() {
+                return Ok(report.score());
             }
+            let (stop, left) = self.stop_ahead().ok_or("no town")?;
+            let busy = self.work_at(stop);
+            let speed = self.bus.forward_speed;
+            // Serve the stop: halt, open up, sell, close, leave.
+            let halt = busy && left < 3.0;
+            if halt && speed < 0.05 {
+                let at = Some(stop);
+                if !self.systems.front_door.wanted_open {
+                    self.operate(Action::DoorFront);
+                }
+                if let Some(trip) = &mut self.trip
+                    && let Some(customer) = trip.service.customer(at, true)
+                {
+                    trip.service.count_out(customer.paid - trip.service.fare);
+                    trip.service.give_change(at, true);
+                }
+            } else if !busy && self.systems.front_door.wanted_open {
+                self.operate(Action::DoorFront);
+            }
+            let limit = if busy {
+                (1.2 * (left - 2.0).max(0.0)).sqrt().min(4.0)
+            } else {
+                4.0
+            };
+            let town = self.town.as_ref().ok_or("no town")?;
             let target = town.world.along(town.progress + 6.0);
             let (dx, dz) = (
                 target.0 - self.bus.position.x,
@@ -121,18 +159,28 @@ impl Game {
             );
             let error = dx.atan2(-dz) - self.bus.heading;
             let error = error.sin().atan2(error.cos());
-            let speed = self.bus.forward_speed;
-            let throttle = if speed < 3.0 { 0.5 } else { 0.0 };
-            let brake = if speed > 4.0 { 0.3 } else { 0.0 };
+            let throttle = if !halt && speed < limit - 0.5 {
+                0.5
+            } else {
+                0.0
+            };
+            let brake = if halt {
+                1.0
+            } else if speed > limit + 0.3 {
+                0.4
+            } else {
+                0.0
+            };
             let Forces { drive, brake } = self.systems.step(speed, throttle, brake, DT);
+            self.run_trip(&Input::default(), DT as f32);
             let steer = (error * 2.0).clamp(-1.0, 1.0);
             if self
                 .bus
                 .step(Forces { drive, brake }, steer, DT, &self.obstacles)
             {
                 return Err(format!(
-                    "hit something at {:.0},{:.0}, {:.0} m along",
-                    self.bus.position.x, self.bus.position.z, town.progress
+                    "hit something at {:.0},{:.0}",
+                    self.bus.position.x, self.bus.position.z
                 ));
             }
         }

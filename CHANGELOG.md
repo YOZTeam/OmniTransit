@@ -5,6 +5,8 @@
 - Repository, Rust workspace, automation and website (M0).
 - Renderer (M1): glTF models, sun lighting, shadows, sky, fog, free camera,
   low quality setting and screenshots.
+- Service (M5): timetabled departures, passengers getting on and off, fares and
+  change, an on-screen panel and an end-of-trip score.
 - World (M4): a Mohammedia district imported from OpenStreetMap, drawn in tiles,
   with building collisions, six stops of line L907 and next-stop guidance.
 - Bus systems (M3): battery and engine start, 6-speed automatic gearbox,

@@ -31,6 +31,18 @@ Follow the blue line (G hides it).
 
 Map data © OpenStreetMap contributors, Open Database License.
 
+## Working a trip
+
+You start at Mosquée Mali two minutes before departure. At each stop, halt
+beside the shelter, open the front door (O) and let people off and on. When
+someone pays more than the 5 DH fare, count out the change (1 = 1 DH, 2 = 5 DH,
+3 = 10 DH) and press Enter. Gamepad: d-pad left, right and up count, down gives.
+Close the doors and leave on time.
+
+You lose points for leaving early, running late, wrong change, leaving people
+behind and missing someone's stop. The report appears at Hopital My Abdellah;
+Backspace then starts the next trip. `--time 17:00` picks a later departure.
+
 ## Target hardware
 
 | Level | Target (not yet verified) |

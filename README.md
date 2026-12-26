@@ -6,9 +6,9 @@
 A realistic transport simulator written in Rust: buses first, then trams, trains,
 ships and aircraft.
 
-**Status:** early development (milestone M4). You can start up a placeholder bus
-from its 3D cab and drive it through Mohammedia, along part of line L907 from
-Mosquée Mali to Hopital My Abdellah.
+**Status:** early development (milestone M5). You can work a timetabled trip in a
+placeholder bus on part of line L907 in Mohammedia, from Mosquée Mali to Hopital
+My Abdellah, with passengers and tickets.
 
 ## Build
 
@@ -48,6 +48,18 @@ arrows look.
 
 See [ROADMAP.md](ROADMAP.md). Version 1 is one city bus on a test line near
 Mohammedia train station, on Windows, Linux and macOS.
+
+## Working a trip
+
+You start at Mosquée Mali two minutes before departure. At each stop, halt
+beside the shelter, open the front door (O) and let people off and on. When
+someone pays more than the 5 DH fare, count out the change (1 = 1 DH, 2 = 5 DH,
+3 = 10 DH) and press Enter. Gamepad: d-pad left, right and up count, down gives.
+Close the doors and leave on time.
+
+You lose points for leaving early, running late, wrong change, leaving people
+behind and missing someone's stop. The report appears at Hopital My Abdellah;
+Backspace then starts the next trip. `--time 17:00` picks a later departure.
 
 ## Map data
 

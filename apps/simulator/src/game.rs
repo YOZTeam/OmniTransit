@@ -4,6 +4,7 @@ use crate::input::Input;
 use glam::{Mat4, Vec3};
 mod cab;
 mod town;
+mod trip;
 
 use omnitransit_core::{
     bus::{Action, Bus, Indicator, Selector},
@@ -46,6 +47,7 @@ pub struct Game {
     bumped: bool,
     start: (WorldPosition, f64),
     town: Option<town::Town>,
+    trip: Option<trip::Trip>,
 }
 
 fn start_bus((position, heading): (WorldPosition, f64)) -> Vehicle {
@@ -54,7 +56,7 @@ fn start_bus((position, heading): (WorldPosition, f64)) -> Vehicle {
 
 impl Game {
     /// Drives in the town of `map`, or on the test track without one.
-    pub fn new(model: &Path, map: Option<World>) -> Result<Self, Box<dyn Error>> {
+    pub fn new(model: &Path, map: Option<World>, departure: u32) -> Result<Self, Box<dyn Error>> {
         let (mut scene, mut obstacles, mut start) = match map {
             None => {
                 let (scene, obstacles) = test_scene::track();
@@ -66,8 +68,10 @@ impl Game {
                 (WorldPosition::default(), 0.0),
             ),
         };
+        let mut trip = None;
         let town = map.map(|world| {
             obstacles = world.walls();
+            trip = Some(trip::Trip::new(&world, &mut scene, departure));
             let town = town::Town::new(world, &mut scene);
             start = town.start();
             town
@@ -102,6 +106,7 @@ impl Game {
             bumped: false,
             start,
             town,
+            trip,
         };
         game.pose();
         game.follow_town();
@@ -123,6 +128,7 @@ impl Game {
             town.guide = !town.guide;
         }
         if input.reset {
+            self.new_trip();
             self.bus = start_bus(self.start);
             if let Some(town) = &mut self.town {
                 town.restart();
@@ -132,7 +138,12 @@ impl Game {
         }
         let driving = self.view != View::Free;
         if driving {
+            let selling = self.selling();
             for &action in &input.actions {
+                // While selling, the d-pad counts out change instead.
+                if selling && input.from_pad.contains(&action) {
+                    continue;
+                }
                 self.operate(action);
             }
             if input.power {
@@ -187,6 +198,7 @@ impl Game {
         self.message.1 = (self.message.1 - dt).max(0.0);
         self.pose();
         self.follow_town();
+        self.run_trip(&input, dt);
     }
 
     /// Operates a switch, from a key, a button or a click.
@@ -249,6 +261,8 @@ impl Game {
             "Battery: B"
         } else if !bus.engine {
             "Engine: I"
+        } else if bus.doors_open() && self.trip.is_some() && self.standing_at().is_some() {
+            return None;
         } else if bus.doors_open() {
             "Close the doors: O / P"
         } else if bus.air < omnitransit_core::bus::SPRING_PRESSURE {
@@ -310,7 +324,7 @@ mod tests {
 
     fn game() -> Game {
         let model = crate::default_model().expect("model in the repository");
-        Game::new(&model, None).expect("loads")
+        Game::new(&model, None, 390).expect("loads")
     }
 
     fn run(game: &mut Game, input: Input, seconds: f32) {
@@ -391,7 +405,8 @@ mod tests {
         let model = crate::default_model().expect("model in the repository");
         let map = crate::default_asset("assets/maps/mohammedia.omap").expect("map");
         let world = crate::load_map(&map).expect("map loads");
-        let mut game = Game::new(&model, Some(world)).expect("loads");
-        game.autopilot_to_the_end().expect("reaches the last stop");
+        let mut game = Game::new(&model, Some(world), 420).expect("loads");
+        let score = game.autopilot_to_the_end().expect("finishes the trip");
+        assert!(score > 90, "{score} {:?}", game.finished_report());
     }
 }

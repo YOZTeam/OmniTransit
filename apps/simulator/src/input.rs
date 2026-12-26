@@ -22,6 +22,12 @@ pub struct Input {
     pub fast: bool,
     /// Switches pressed this frame.
     pub actions: Vec<Action>,
+    /// The actions that came from the gamepad.
+    pub from_pad: Vec<Action>,
+    /// Dirhams counted out, and handing them over or starting again.
+    pub coins: u32,
+    pub give: bool,
+    pub clear: bool,
     /// Gamepad buttons whose meaning depends on the state of the bus.
     pub power: bool,
     pub cycle_gear: bool,
@@ -39,8 +45,13 @@ impl Input {
     /// Combines two devices; the gamepad's stick wins when it is moved.
     pub fn merge(mut self, pad: Self) -> Self {
         let stick = pad.steer != 0.0;
+        self.from_pad = pad.actions.clone();
         self.actions.extend(pad.actions);
         Self {
+            from_pad: self.from_pad,
+            coins: self.coins + pad.coins,
+            give: self.give || pad.give,
+            clear: self.clear || pad.clear,
             throttle: self.throttle.max(pad.throttle),
             brake: self.brake.max(pad.brake),
             steer: if stick { pad.steer } else { self.steer },
@@ -106,7 +117,15 @@ impl Keyboard {
     pub fn read(&self) -> Input {
         let held = |code| f32::from(u8::from(self.held.contains(&code)));
         let either = |a, b| held(a).max(held(b));
+        let pressed = |a, b| self.pressed.contains(&a) || self.pressed.contains(&b);
+        let coin = |a, b, value: u32| value * u32::from(pressed(a, b));
         Input {
+            from_pad: Vec::new(),
+            coins: coin(KeyCode::Digit1, KeyCode::Numpad1, 1)
+                + coin(KeyCode::Digit2, KeyCode::Numpad2, 5)
+                + coin(KeyCode::Digit3, KeyCode::Numpad3, 10),
+            give: pressed(KeyCode::Enter, KeyCode::NumpadEnter),
+            clear: pressed(KeyCode::Digit0, KeyCode::Numpad0),
             throttle: either(KeyCode::KeyW, KeyCode::ArrowUp),
             brake: either(KeyCode::KeyS, KeyCode::ArrowDown),
             steer: either(KeyCode::KeyD, KeyCode::ArrowRight)
@@ -161,10 +180,22 @@ impl Gamepad {
                     Button::South => input.actions.push(Action::ParkingBrake),
                     Button::West => input.cycle_gear = true,
                     Button::Select => input.power = true,
-                    Button::DPadUp => input.actions.push(Action::Headlights),
-                    Button::DPadDown => input.actions.push(Action::Hazards),
-                    Button::DPadLeft => input.actions.push(Action::IndicatorLeft),
-                    Button::DPadRight => input.actions.push(Action::IndicatorRight),
+                    Button::DPadUp => {
+                        input.coins += 10;
+                        input.actions.push(Action::Headlights);
+                    }
+                    Button::DPadDown => {
+                        input.give = true;
+                        input.actions.push(Action::Hazards);
+                    }
+                    Button::DPadLeft => {
+                        input.coins += 1;
+                        input.actions.push(Action::IndicatorLeft);
+                    }
+                    Button::DPadRight => {
+                        input.coins += 5;
+                        input.actions.push(Action::IndicatorRight);
+                    }
                     Button::LeftTrigger => input.actions.push(Action::DoorFront),
                     Button::RightTrigger => input.actions.push(Action::DoorRear),
                     Button::North => input.next_view = true,

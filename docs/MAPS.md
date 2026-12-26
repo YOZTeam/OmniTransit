@@ -16,6 +16,9 @@ and z south.
 ```
 # Remove the buildings around a point
 clear 120 -40 15
+# Change the fare and the departures (first, last, minutes between)
+fare 6
+timetable 06:00 22:00 20
 # Add a building 12 m high
 building 12 100,-60 130,-60 130,-40 100,-40
 ```

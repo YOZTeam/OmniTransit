@@ -3,7 +3,7 @@
 //! The format is one command per line, so maps can be generated from real data
 //! and then edited by hand. Positions are `x,z` in metres: x east, z south.
 
-use crate::vehicle::Obstacle;
+use crate::{service::Timetable, vehicle::Obstacle};
 
 pub type Point = (f64, f64);
 
@@ -44,8 +44,11 @@ pub struct Stop {
     pub heading: f64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct World {
+    /// Dirhams.
+    pub fare: u32,
+    pub timetable: Timetable,
     /// West, north, east, south.
     pub bounds: [f64; 4],
     pub roads: Vec<Road>,
@@ -55,6 +58,31 @@ pub struct World {
     /// The lane the bus follows, from the first stop to the last.
     pub route: Vec<Point>,
     pub stops: Vec<Stop>,
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self {
+            fare: 5,
+            timetable: Timetable::default(),
+            bounds: [0.0; 4],
+            roads: Vec::new(),
+            rails: Vec::new(),
+            areas: Vec::new(),
+            buildings: Vec::new(),
+            route: Vec::new(),
+            stops: Vec::new(),
+        }
+    }
+}
+
+/// Minutes after midnight from `HH:MM`.
+pub fn time_of_day(word: Option<&str>) -> Result<u32, String> {
+    word.and_then(|w| w.split_once(':'))
+        .and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?)))
+        .filter(|&(h, m)| h < 24 && m < 60)
+        .map(|(h, m)| h * 60 + m)
+        .ok_or_else(|| "expected a time as HH:MM".to_string())
 }
 
 fn number(word: Option<&str>) -> Result<f64, String> {
@@ -133,6 +161,13 @@ impl World {
                 let radius = number(words.next())?;
                 self.buildings
                     .retain(|b| !b.corners.iter().any(|c| (c.0 - x).hypot(c.1 - z) <= radius));
+            }
+            Some("fare") => self.fare = number(words.next())?.clamp(0.0, 80.0) as u32,
+            Some("timetable") => {
+                let first = time_of_day(words.next())?;
+                let last = time_of_day(words.next())?;
+                let every = (number(words.next())? as u32).max(1);
+                self.timetable = Timetable { first, last, every };
             }
             Some("route") => self.route = points(words, 2)?,
             Some("stop") => {

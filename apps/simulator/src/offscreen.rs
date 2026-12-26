@@ -1,7 +1,7 @@
 //! Renders one frame without a window, for bug reports and checks.
 
 use crate::game::Game;
-use omnitransit_render::{Quality, Renderer};
+use omnitransit_render::{Quality, Renderer, hud::Hud};
 use std::{error::Error, fs::File, io::BufWriter, path::Path};
 
 const WIDTH: u32 = 1280;
@@ -41,6 +41,8 @@ pub fn screenshot(path: &Path, quality: Quality, game: &Game) -> Result<(), Box<
         &game.camera(),
         &game.scene,
     );
+
+    Hud::new(&device, format).draw(&device, &queue, &view, (WIDTH, HEIGHT), &game.panels());
 
     // WIDTH * 4 is a multiple of the 256 byte row alignment.
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {

@@ -1,3 +1,5 @@
 # Hand edits, read after mohammedia.omap. One command per line:
 #   clear X Z RADIUS      removes buildings near a point
 #   building HEIGHT x,z x,z x,z ...
+#   fare DIRHAMS
+#   timetable FIRST LAST EVERY_MINUTES      e.g. timetable 06:30 20:30 30

@@ -4,7 +4,7 @@ use crate::{
     game::{Game, View},
     input::{Gamepad, Keyboard},
 };
-use omnitransit_render::{Quality, Renderer};
+use omnitransit_render::{Quality, Renderer, hud::Hud};
 use std::{error::Error, sync::Arc, time::Instant};
 use winit::{
     application::ApplicationHandler,
@@ -34,6 +34,7 @@ struct Gpu {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     renderer: Renderer,
+    hud: Hud,
 }
 
 struct App {
@@ -106,7 +107,9 @@ impl App {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
         let renderer = Renderer::new(&device, &queue, srgb, self.quality, &self.game.scene);
+        let hud = Hud::new(&device, srgb);
         Ok(Gpu {
+            hud,
             window,
             surface,
             device,
@@ -167,6 +170,13 @@ impl App {
             gpu.config.height,
             &self.game.camera(),
             &self.game.scene,
+        );
+        gpu.hud.draw(
+            &gpu.device,
+            &gpu.queue,
+            &view,
+            (gpu.config.width, gpu.config.height),
+            &self.game.panels(),
         );
         gpu.queue.present(frame);
 
