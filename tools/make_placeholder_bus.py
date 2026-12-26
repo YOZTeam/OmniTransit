@@ -1,4 +1,4 @@
-"""Writes assets/models/placeholder_bus.glb: a fictional 12 m bus made of boxes.
+"""Writes assets/models/placeholder_bus.glb: a fictional 12 m bus made of simple shapes.
 
 Standard library only. The nose points north (-z); the origin is on the road.
 """
@@ -21,6 +21,10 @@ MATERIALS = {  # name: (linear RGBA, metallic, roughness)
     "lamp_red": ((0.45, 0.01, 0.01, 1.0), 0.0, 0.3),
     "grip": ((0.16, 0.17, 0.19, 1.0), 0.1, 0.45),
     "needle": ((0.85, 0.08, 0.02, 1.0), 0.0, 0.4),
+    "trim": ((0.008, 0.009, 0.011, 1.0), 0.0, 0.25),
+    "stripe": ((0.80, 0.55, 0.06, 1.0), 0.1, 0.35),
+    "metal": ((0.55, 0.56, 0.58, 1.0), 0.8, 0.35),
+    "rail": ((0.85, 0.55, 0.0, 1.0), 0.2, 0.35),
 }
 
 # The nose points to -z, the driver sits on the left (-x), doors are on the right.
@@ -40,8 +44,6 @@ BOXES = [  # material, centre, size
     ("glass", (1.24, 2.00, -5.775), (0.03, 1.10, 0.45)),
     ("glass", (1.24, 2.00, -2.30), (0.03, 1.10, 4.10)),
     ("glass", (1.24, 2.00, 3.625), (0.03, 1.10, 4.75)),
-    ("body", (0, 2.68, 0), (2.55, 0.26, 12.0)),
-    ("roof", (0, 2.95, 0.6), (2.30, 0.30, 9.0)),
     ("dash", (-0.62, 0.90, -5.62), (1.20, 0.80, 0.50)),
     ("seat", (-0.70, 1.05, -4.55), (0.50, 0.12, 0.45)),
     ("seat", (-0.70, 1.45, -4.28), (0.50, 0.75, 0.10)),
@@ -56,6 +58,61 @@ BOXES += [("body", (x, 2.00, z), (0.06, 1.12, 0.10))
           for z in zs]
 BOXES += [("rubber", (0, 0.42, z), (1.9, 0.2, 0.2)) for z in (-3.4, 2.7)]  # axles
 
+# Outside details. Right-hand spans leave the doorways free.
+RIGHT = ((-6.0, -5.55), (-4.35, -0.25), (1.25, 6.0))
+for x, spans in ((-1.28, ((-6.0, 6.0),)), (1.28, RIGHT)):
+    for z0, z1 in spans:
+        middle, length = (z0 + z1) / 2, z1 - z0
+        BOXES += [
+            ("trim", (x, 1.47, middle), (0.02, 0.07, length)),  # under the windows
+            ("trim", (x, 2.55, middle), (0.02, 0.07, length)),  # over them
+            ("stripe", (x, 1.30, middle), (0.015, 0.09, length)),
+            ("trim", (x, 0.43, middle), (0.02, 0.16, length)),  # skirt
+        ]
+for z, out in ((-6.02, -1), (6.02, 1)):
+    BOXES += [
+        ("trim", (0, 0.47, z + out * 0.04), (2.56, 0.24, 0.10)),  # bumper
+        ("roof", (0, 0.66, z), (0.52, 0.12, 0.012)),  # number plate
+        ("trim", (0, 1.47, z - out * 0.02), (2.50, 0.07, 0.03)),
+        ("stripe", (0, 1.30, z - out * 0.035), (2.48, 0.09, 0.015)),
+    ]
+BOXES += [("trim", (x, 2.00, -5.99), (0.07, 1.12, 0.06)) for x in (-1.22, 1.22)]
+BOXES += [("trim", (x, 1.68, -6.0), (0.025, 0.40, 0.015)) for x in (-0.35, 0.55)]  # wipers
+BOXES += [("trim", (x, 1.52, -6.0), (0.50, 0.025, 0.015)) for x in (-0.58, 0.32)]
+BOXES += [("trim", (0, 0.85, 6.02), (1.5, 0.45, 0.02))]  # engine hatch
+BOXES += [("body", (0, 0.66 + i * 0.09, 6.035), (1.3, 0.025, 0.012)) for i in range(5)]
+# Mirrors on arms ahead of the front corners.
+for side in (-1, 1):
+    BOXES += [
+        ("trim", (side * 1.38, 2.48, -6.05), (0.30, 0.04, 0.05)),
+        ("trim", (side * 1.52, 2.34, -6.10), (0.04, 0.30, 0.05)),
+        ("trim", (side * 1.52, 2.00, -6.10), (0.20, 0.42, 0.09)),
+        ("metal", (side * 1.52, 2.00, -6.052), (0.16, 0.36, 0.006)),
+    ]
+# Handrails inside.
+BOXES += [("rail", (x, 1.50, z), (0.04, 2.00, 0.04))
+          for x, z in ((1.05, -4.30), (0.45, -2.1), (-0.45, 0.6), (1.05, -0.30), (1.05, 1.30), (0.45, 2.9))]
+BOXES += [("rail", (x, 2.38, 0.8), (0.035, 0.035, 8.0)) for x in (-0.55, 0.55)]
+# Vents on the roof unit.
+BOXES += [("trim", (0, 3.135, -1.6 + i * 0.3), (1.2, 0.012, 0.14)) for i in range(8)]
+
+# Shapes along the length of the bus: material, outline in (x, y), from z, to z.
+PRISMS = [
+    ("body", [(-1.275, 2.55), (1.275, 2.55), (1.275, 2.72), (1.12, 2.87), (-1.12, 2.87), (-1.275, 2.72)],
+     -6.04, 6.04),
+    ("roof", [(-1.05, 2.87), (1.05, 2.87), (0.88, 3.13), (-0.88, 3.13)], -2.2, 1.6),
+    ("roof", [(-0.85, 2.87), (0.85, 2.87), (0.72, 3.05), (-0.72, 3.05)], 2.4, 5.0),
+    ("roof", [(-0.75, 2.87), (0.75, 2.87), (0.64, 3.00), (-0.64, 3.00)], -4.9, -3.0),
+]
+# The dark arches over the wheels.
+for z in (-3.4, 2.7):
+    for x0, x1 in ((-1.335, -1.27), (1.27, 1.335)):
+        ring = [(math.cos(math.pi * i / 10), math.sin(math.pi * i / 10)) for i in range(11)]
+        for (c0, s0), (c1, s1) in zip(ring, ring[1:]):
+            outline = [(z + 0.54 * c0, 0.48 + 0.54 * s0), (z + 0.66 * c0, 0.48 + 0.66 * s0),
+                       (z + 0.66 * c1, 0.48 + 0.66 * s1), (z + 0.54 * c1, 0.48 + 0.54 * s1)]
+            PRISMS.append(("trim", outline, x0, x1, "x"))
+
 # Wheels are separate nodes so the simulator can steer and spin them.
 WHEELS = {
     "wheel_fl": (-1.14, 0.48, -3.4), "wheel_fr": (1.14, 0.48, -3.4),
@@ -63,8 +120,8 @@ WHEELS = {
 }
 
 
-def wheel(radius=0.48, width=0.36, sides=14):
-    """A cylinder lying along x, with a pale hub bar so rotation is visible."""
+def wheel(radius=0.48, width=0.36, sides=20):
+    """A cylinder lying along x."""
     positions, normals, indices = [], [], []
     ring = [(math.cos(2 * math.pi * i / sides), math.sin(2 * math.pi * i / sides)) for i in range(sides)]
     for i in range(sides):
@@ -152,7 +209,8 @@ FONT = {  # 3x5 pixels, one int per row
     "G": (3, 4, 5, 5, 3), "H": (5, 5, 7, 5, 5), "I": (7, 2, 2, 2, 7), "K": (5, 5, 6, 5, 5),
     "M": (5, 7, 7, 5, 5), "N": (6, 5, 5, 5, 5), "P": (6, 5, 6, 4, 4), "R": (6, 5, 6, 5, 5),
     "T": (7, 2, 2, 2, 2), "Z": (7, 1, 2, 4, 7), "1": (2, 6, 2, 2, 7), "2": (6, 1, 2, 4, 7),
-    "<": (1, 2, 4, 2, 1), ">": (4, 2, 1, 2, 4),
+    "<": (1, 2, 4, 2, 1), ">": (4, 2, 1, 2, 4), "O": (2, 5, 5, 5, 2), "L": (4, 4, 4, 4, 7),
+    "0": (7, 5, 5, 5, 7), "7": (7, 1, 2, 2, 2), "9": (7, 5, 7, 1, 7), " ": (0, 0, 0, 0, 0),
 }
 
 
@@ -175,12 +233,30 @@ def label_png(text, size=64, dial=False):
                     for y in range(scale):
                         for x in range(scale):
                             pixels[top + row * scale + y][left + (n * 4 + col) * scale + x] = (240, 240, 232)
+    return png(pixels)
+
+
+def sign_png(text):
+    """A destination display: amber letters on black."""
+    scale, width = 4, (4 * len(text) - 1) * 4 + 16
+    pixels = [[(10, 10, 10)] * width for _ in range(5 * scale + 8)]
+    for n, letter in enumerate(text):
+        for row, bits in enumerate(FONT[letter]):
+            for col in range(3):
+                if bits & (4 >> col):
+                    for y in range(scale):
+                        for x in range(scale):
+                            pixels[4 + row * scale + y][8 + (n * 4 + col) * scale + x] = (255, 170, 20)
+    return png(pixels)
+
+
+def png(pixels):
     raw = b"".join(b"\0" + b"".join(bytes(p) for p in row) for row in pixels)
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", len(pixels[0]), len(pixels), 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
@@ -201,6 +277,47 @@ def box_geometry(boxes):
                     centre[i] + (normal[i] + u[i] * a + v[i] * b) * size[i] / 2 for i in range(3)))
                 normals.append(normal)
             indices += [base + i for i in (0, 1, 2, 0, 2, 3)]
+    return positions, normals, indices
+
+
+def prism_geometry(outline, start, end, axis="z"):
+    """A convex outline pulled along z (outline in x, y) or x (outline in z, y)."""
+    def at(p, d):
+        return (p[0], p[1], d) if axis == "z" else (d, p[1], p[0])
+
+    def normal_of(a, b, c):
+        u = [b[i] - a[i] for i in range(3)]
+        v = [c[i] - a[i] for i in range(3)]
+        n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+        length = math.hypot(*n) or 1.0
+        return tuple(x / length for x in n)
+
+    middle = [sum(p[i] for p in outline) / len(outline) for i in range(2)]
+    centre = at(middle, (start + end) / 2)
+    faces = [[at(a, start), at(b, start), at(b, end), at(a, end)]
+             for a, b in zip(outline, outline[1:] + outline[:1])]
+    faces += [[at(p, d) for p in outline] for d in (start, end)]
+    positions, normals, indices = [], [], []
+    for face in faces:
+        normal = normal_of(*face[:3])
+        # Point outwards, and wind the corners to match.
+        if sum(normal[i] * (face[0][i] - centre[i]) for i in range(3)) < 0:
+            face = face[::-1]
+            normal = tuple(-x for x in normal)
+        base = len(positions)
+        positions += face
+        normals += [normal] * len(face)
+        for i in range(1, len(face) - 1):
+            indices += [base, base + i, base + i + 1]
+    return positions, normals, indices
+
+
+def merge(shapes):
+    positions, normals, indices = [], [], []
+    for p, n, i in shapes:
+        indices += [len(positions) + j for j in i]
+        positions += p
+        normals += n
     return positions, normals, indices
 
 
@@ -242,13 +359,12 @@ def main():
     names = list(MATERIALS)
     meshes, nodes, images, extra_materials = [], [], [], []
 
-    def node(name, primitives, translation=(0, 0, 0), tilt=0.0):
+    def node(name, primitives, translation=(0, 0, 0), tilt=0.0, rotation=None):
         nodes.append({"mesh": len(meshes), "name": name, "translation": list(translation),
-                      "rotation": tilted(tilt)})
+                      "rotation": rotation or tilted(tilt)})
         meshes.append({"primitives": primitives})
 
-    def labelled(name, label, translation, size, dial=False):
-        data = label_png(label, dial=dial)
+    def textured(name, data, translation, width, height, roughness=0.9, **turn):
         views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data)})
         blob.extend(data)
         blob.extend(b"\0" * (-len(blob) % 4))
@@ -257,15 +373,22 @@ def main():
             "name": name,
             "pbrMetallicRoughness": {"baseColorTexture": {"index": len(images) - 1},
                                      "metallicFactor": 0.0, "roughnessFactor": 0.9}})
-        positions, normals, indices, uvs = quad(size, size)
+        extra_materials[-1]["pbrMetallicRoughness"]["roughnessFactor"] = roughness
+        positions, normals, indices, uvs = quad(width, height)
         material = len(names) + len(extra_materials) - 1
-        node(name, [primitive(positions, normals, indices, material, uvs)], translation, TILT)
+        node(name, [primitive(positions, normals, indices, material, uvs)], translation, **turn)
+
+    def labelled(name, label, translation, size, dial=False):
+        textured(name, label_png(label, dial=dial), translation, size, size, tilt=TILT)
 
     # One node per material, so the windows can be hidden in the driver's view.
     for index, name in enumerate(names):
         boxes = [(centre, size) for material, centre, size in BOXES if material == name]
+        shapes = [prism_geometry(*rest) for material, *rest in PRISMS if material == name]
         if boxes:
-            node(name, [primitive(*box_geometry(boxes), index)])
+            shapes.append(box_geometry(boxes))
+        if shapes:
+            node(name, [primitive(*merge(shapes), index)])
 
     for name, pivot, boxes, tilt in PARTS:
         primitives = []
@@ -280,10 +403,21 @@ def main():
     for name, label, u, v in GAUGES:
         labelled(f"dial_{name}", label, on_panel(u, v, 0.004), 0.19 if name != "air" else 0.14, dial=True)
 
+    # Line number and destination at the front, the number again at the back.
+    textured("sign_front", sign_png("907 HOPITAL"), (0, 2.70, -6.047), 1.9, 0.27, rotation=[0.0, 1.0, 0.0, 0.0])
+    textured("sign_rear", sign_png("907"), (0, 2.70, 6.047), 0.6, 0.27)
+
     tyre = len(meshes)
     meshes.append({"primitives": [primitive(*wheel(), names.index("rubber"))]})
     hub = len(meshes)
-    meshes.append({"primitives": [primitive(*wheel(0.14, 0.4, 4), names.index("roof"))]})
+    nuts = [((x, 0.17 * math.cos(a), 0.17 * math.sin(a)), (0.02, 0.05, 0.05))
+            for x in (-0.195, 0.195) for a in (2 * math.pi * i / 6 for i in range(6))]
+    meshes.append({"primitives": [
+        primitive(*wheel(0.29, 0.375, 20), names.index("metal")),
+        primitive(*wheel(0.10, 0.41, 8), names.index("roof")),
+        # Dark nuts, so that turning is visible.
+        primitive(*box_geometry(nuts), names.index("trim")),
+    ]})
     for name, position in WHEELS.items():
         nodes.append({"mesh": tyre, "name": name, "translation": position})
         nodes.append({"mesh": hub, "name": name, "translation": position})

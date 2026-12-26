@@ -70,7 +70,7 @@ impl Game {
         };
         let mut trip = None;
         let town = map.map(|world| {
-            obstacles = world.walls();
+            obstacles = world.obstacles();
             trip = Some(trip::Trip::new(&world, &mut scene, departure));
             let town = town::Town::new(world, &mut scene);
             start = town.start();
@@ -406,7 +406,7 @@ mod tests {
         let map = crate::default_asset("assets/maps/mohammedia.omap").expect("map");
         let world = crate::load_map(&map).expect("map loads");
         let mut game = Game::new(&model, Some(world), 420).expect("loads");
-        let score = game.autopilot_to_the_end().expect("finishes the trip");
+        let score = game.autopilot_to_the_end().unwrap();
         assert!(score > 90, "{score} {:?}", game.finished_report());
     }
 }

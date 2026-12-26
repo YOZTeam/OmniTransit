@@ -3,7 +3,7 @@
 //! The format is one command per line, so maps can be generated from real data
 //! and then edited by hand. Positions are `x,z` in metres: x east, z south.
 
-use crate::{service::Timetable, vehicle::Obstacle};
+use crate::{service::Timetable, street, vehicle::Obstacle};
 
 pub type Point = (f64, f64);
 
@@ -188,8 +188,14 @@ impl World {
         Ok(())
     }
 
-    /// The building walls a vehicle can hit.
-    pub fn walls(&self) -> Vec<Obstacle> {
+    /// What a vehicle can hit: building walls, trunks and lamp posts.
+    pub fn obstacles(&self) -> Vec<Obstacle> {
+        let posts = street::furniture(self).into_iter().map(|item| Obstacle {
+            x: item.position.0,
+            z: item.position.1,
+            half: (0.15, 0.15),
+            angle: 0.0,
+        });
         self.buildings
             .iter()
             .flat_map(|b| {
@@ -199,6 +205,7 @@ impl World {
                     .zip(next)
                     .map(|(&a, &b)| Obstacle::wall(a, b))
             })
+            .chain(posts)
             .collect()
     }
 
@@ -288,7 +295,7 @@ stop 100 90 3.14 Last stop";
     fn reads_a_map_and_applies_edits() {
         let mut world = World::default();
         world.read(MAP).unwrap();
-        assert_eq!(world.walls().len(), 7);
+        assert_eq!(world.obstacles().len(), 7);
         assert_eq!(world.stops[1].name, "Last stop");
         world.read("clear 5 5 10").unwrap();
         assert_eq!(world.buildings.len(), 1);

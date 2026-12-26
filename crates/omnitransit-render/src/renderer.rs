@@ -2,7 +2,7 @@
 
 use crate::scene::{Material, Scene, Texture, Vertex};
 use glam::camera::rh::{proj::directx, view::look_to_mat4};
-use glam::{DVec3, Mat3, Mat4, Vec3};
+use glam::{DVec3, Mat3, Mat4, Vec3, Vec4};
 use omnitransit_core::camera::FlyCamera;
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -22,6 +22,12 @@ impl Quality {
         match self {
             Self::Low => 1,
             Self::High => 4,
+        }
+    }
+    fn anisotropy(self) -> u16 {
+        match self {
+            Self::Low => 1,
+            Self::High => 8,
         }
     }
     fn shadow_size(self) -> u32 {
@@ -57,6 +63,9 @@ struct GpuMesh {
     indices: wgpu::Buffer,
     count: u32,
     material: usize,
+    /// Sphere around the vertices, for skipping what cannot be seen.
+    centre: Vec3,
+    radius: f32,
 }
 
 struct GpuMaterial {
@@ -315,6 +324,7 @@ impl Renderer {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: quality.anisotropy(),
             ..Default::default()
         });
         let white = upload_texture(
@@ -334,7 +344,12 @@ impl Renderer {
         let make_material = |material: &Material| {
             let data = [
                 material.base_color,
-                [material.metallic, material.roughness, 0.0, 0.0],
+                [
+                    material.metallic,
+                    material.roughness,
+                    f32::from(u8::from(material.gloss_mask)),
+                    0.0,
+                ],
             ];
             let uniform = buffer(
                 device,
@@ -370,6 +385,8 @@ impl Renderer {
             .meshes
             .iter()
             .map(|mesh| GpuMesh {
+                centre: bounding_sphere(&mesh.vertices).0,
+                radius: bounding_sphere(&mesh.vertices).1,
                 vertices: buffer(
                     device,
                     bytemuck::cast_slice(&mesh.vertices),
@@ -509,7 +526,7 @@ impl Renderer {
             meshes: false,
             samples,
             depth_write: false,
-            depth_compare: wgpu::CompareFunction::Always,
+            depth_compare: wgpu::CompareFunction::GreaterEqual,
             blend: None,
         });
 
@@ -560,7 +577,7 @@ impl Renderer {
         let projection =
             directx::perspective(FOV_Y, width as f32 / height.max(1) as f32, 2000.0, 0.2);
         let view_proj = projection * look_to_mat4(Vec3::ZERO, camera.forward(), Vec3::Y);
-        let sun = Vec3::new(0.45, 0.72, 0.35).normalize();
+        let sun = Vec3::new(0.55, 0.62, 0.38).normalize();
         let light_view_proj = shadow_matrix(camera, sun, self.quality.shadow_size());
         let radius = match self.quality {
             Quality::Low => 0.0,
@@ -594,6 +611,36 @@ impl Renderer {
             .collect();
         queue.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
 
+        // Which instances are worth drawing in each pass.
+        let spheres: Vec<(Vec3, f32)> = scene
+            .instances
+            .iter()
+            .zip(&instances)
+            .map(|(instance, data)| {
+                let mesh = &self.meshes[instance.mesh];
+                let model = Mat4::from_cols_array_2d(&data.model);
+                let scale = model
+                    .x_axis
+                    .length()
+                    .max(model.y_axis.length())
+                    .max(model.z_axis.length());
+                (model.transform_point3(mesh.centre), mesh.radius * scale)
+            })
+            .collect();
+        let planes = side_planes(view_proj);
+        let seen: Vec<bool> = spheres
+            .iter()
+            .map(|&(centre, radius)| {
+                planes
+                    .iter()
+                    .all(|p| p.truncate().dot(centre) + p.w >= -radius)
+            })
+            .collect();
+        let casts: Vec<bool> = spheres
+            .iter()
+            .map(|&(centre, radius)| centre.length() < radius + SHADOW_RANGE * 2.0)
+            .collect();
+
         let mut encoder = device.create_command_encoder(&Default::default());
         let Some((_, _, depth, msaa)) = &self.targets else {
             return;
@@ -617,7 +664,7 @@ impl Renderer {
             });
             pass.set_pipeline(&self.shadow_pipeline);
             pass.set_bind_group(0, &self.frame_bind, &[]);
-            self.draw(&mut pass, scene, false, false);
+            self.draw(&mut pass, scene, false, false, &casts);
         }
         {
             let color = wgpu::RenderPassColorAttachment {
@@ -639,22 +686,30 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.frame_bind, &[]);
-            pass.set_pipeline(&self.sky_pipeline);
-            pass.draw(0..3, 0..1);
             pass.set_bind_group(2, &self.shadow_bind, &[]);
             pass.set_pipeline(&self.opaque_pipeline);
-            self.draw(&mut pass, scene, true, false);
+            self.draw(&mut pass, scene, true, false, &seen);
+            // After the solid things, so it is only shaded where it shows.
+            pass.set_pipeline(&self.sky_pipeline);
+            pass.draw(0..3, 0..1);
             pass.set_pipeline(&self.blend_pipeline);
-            self.draw(&mut pass, scene, true, true);
+            self.draw(&mut pass, scene, true, true, &seen);
         }
         queue.submit([encoder.finish()]);
     }
 
-    fn draw(&self, pass: &mut wgpu::RenderPass<'_>, scene: &Scene, materials: bool, blend: bool) {
+    fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        scene: &Scene,
+        materials: bool,
+        blend: bool,
+        wanted: &[bool],
+    ) {
         for (index, instance) in scene.instances.iter().enumerate() {
             let mesh = &self.meshes[instance.mesh];
             let material = &self.materials[mesh.material];
-            if material.blend != blend || !instance.visible {
+            if material.blend != blend || !instance.visible || !wanted[index] {
                 continue;
             }
             if materials {
@@ -667,6 +722,23 @@ impl Renderer {
             pass.draw_indexed(0..mesh.count, 0, index..index + 1);
         }
     }
+}
+
+fn bounding_sphere(vertices: &[Vertex]) -> (Vec3, f32) {
+    let mut min = Vec3::splat(f32::MAX);
+    let mut max = Vec3::splat(f32::MIN);
+    for v in vertices {
+        min = min.min(Vec3::from(v.position));
+        max = max.max(Vec3::from(v.position));
+    }
+    ((min + max) / 2.0, (max - min).length() / 2.0)
+}
+
+/// The left, right, bottom, top and near-side planes of the view, pointing
+/// inwards, with unit normals.
+fn side_planes(view_proj: Mat4) -> [Vec4; 5] {
+    let [x, y, w] = [0, 1, 3].map(|i| view_proj.row(i));
+    [w + x, w - x, w + y, w - y, w].map(|p| p / p.truncate().length())
 }
 
 /// Orthographic sun view around the camera, snapped to whole shadow texels so

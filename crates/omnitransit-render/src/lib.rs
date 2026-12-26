@@ -5,5 +5,6 @@ pub mod hud;
 mod renderer;
 pub mod scene;
 pub mod test_scene;
+pub mod textures;
 
 pub use renderer::{FOV_Y, Quality, Renderer};

@@ -33,6 +33,8 @@ pub struct Material {
     pub roughness: f32,
     pub texture: Option<usize>,
     pub blend: bool,
+    /// The texture's alpha marks glass: 0 is shiny, 1 keeps `roughness`.
+    pub gloss_mask: bool,
 }
 
 impl Material {
@@ -43,6 +45,7 @@ impl Material {
             roughness,
             texture: None,
             blend: false,
+            gloss_mask: false,
         }
     }
 }
@@ -113,6 +116,7 @@ impl Scene {
                     .base_color_texture()
                     .map(|t| first_texture + t.texture().source().index()),
                 blend: material.alpha_mode() == gltf::material::AlphaMode::Blend,
+                gloss_mask: false,
             });
         }
         let fallback = self.add_material(Material::plain([0.8, 0.8, 0.8], 0.8));

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Licence: the code is now under AGPL-3.0-only.
+- Graphics (M6): textured roads, pavements and buildings with windows, kerbs,
+  trees, palms and street lamps, a new sky and lighting, and a more detailed bus.
 - Repository, Rust workspace, automation and website (M0).
 - Renderer (M1): glTF models, sun lighting, shadows, sky, fog, free camera,
   low quality setting and screenshots.
