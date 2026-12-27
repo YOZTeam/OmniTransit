@@ -23,6 +23,8 @@ pub struct Texture {
     pub height: u32,
     /// sRGB, 8 bits per channel, RGBA.
     pub rgba: Vec<u8>,
+    /// Numbers rather than colours, as in a surface map.
+    pub linear: bool,
 }
 
 #[derive(Clone)]
@@ -35,6 +37,11 @@ pub struct Material {
     pub blend: bool,
     /// The texture's alpha marks glass: 0 is shiny, 1 keeps `roughness`.
     pub gloss_mask: bool,
+    /// Lit by itself after dark, like a street lamp.
+    pub night_light: bool,
+    /// Surface map: red and green lean the normal along u and v, blue scales
+    /// the roughness, alpha is the ambient light that reaches the spot.
+    pub surface: Option<usize>,
 }
 
 impl Material {
@@ -46,6 +53,8 @@ impl Material {
             texture: None,
             blend: false,
             gloss_mask: false,
+            night_light: false,
+            surface: None,
         }
     }
 }
@@ -68,6 +77,8 @@ pub struct Scene {
     pub materials: Vec<Material>,
     pub textures: Vec<Texture>,
     pub instances: Vec<Instance>,
+    /// Seconds after midnight, for the sky. Mid-morning when not set.
+    pub clock: Option<f64>,
 }
 
 impl Scene {
@@ -108,7 +119,12 @@ impl Scene {
         let first_material = self.materials.len();
         for material in document.materials() {
             let pbr = material.pbr_metallic_roughness();
+            let surface = surface_map(&material, &images).map(|map| {
+                self.textures.push(map);
+                self.textures.len() - 1
+            });
             self.materials.push(Material {
+                surface,
                 base_color: pbr.base_color_factor(),
                 metallic: pbr.metallic_factor(),
                 roughness: pbr.roughness_factor(),
@@ -117,6 +133,7 @@ impl Scene {
                     .map(|t| first_texture + t.texture().source().index()),
                 blend: material.alpha_mode() == gltf::material::AlphaMode::Blend,
                 gloss_mask: false,
+                night_light: false,
             });
         }
         let fallback = self.add_material(Material::plain([0.8, 0.8, 0.8], 0.8));
@@ -228,7 +245,63 @@ fn to_rgba(image: &gltf::image::Data) -> Texture {
         width: image.width,
         height: image.height,
         rgba,
+        linear: false,
     }
+}
+
+/// Packs a model's normal, roughness and occlusion textures into one surface
+/// map, or `None` when it has none of them.
+fn surface_map(material: &gltf::Material<'_>, images: &[gltf::image::Data]) -> Option<Texture> {
+    let load = |texture: gltf::Texture<'_>| images.get(texture.source().index()).map(to_rgba);
+    let normal = material.normal_texture();
+    let scale = normal.as_ref().map_or(1.0, |n| n.scale());
+    let normal = normal.and_then(|n| load(n.texture()));
+    let rough = material
+        .pbr_metallic_roughness()
+        .metallic_roughness_texture()
+        .and_then(|t| load(t.texture()));
+    let occlusion = material.occlusion_texture();
+    let strength = occlusion.as_ref().map_or(0.0, |o| o.strength());
+    let occlusion = occlusion.and_then(|o| load(o.texture()));
+
+    let maps = [&normal, &rough, &occlusion];
+    let width = maps
+        .iter()
+        .filter_map(|m| m.as_ref())
+        .map(|t| t.width)
+        .max()?;
+    let height = maps
+        .iter()
+        .filter_map(|m| m.as_ref())
+        .map(|t| t.height)
+        .max()?;
+    let sample = |map: &Option<Texture>, x: u32, y: u32| {
+        map.as_ref().map(|t| {
+            let i = ((y * t.height / height) * t.width + x * t.width / width) as usize * 4;
+            [t.rgba[i], t.rgba[i + 1], t.rgba[i + 2]]
+        })
+    };
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            // glTF's green points up the picture, ours down it.
+            let (nx, ny) = sample(&normal, x, y).map_or((128, 128), |p| {
+                let lean = |v: f32| ((v - 127.5) * scale + 127.5).clamp(0.0, 255.0) as u8;
+                (lean(f32::from(p[0])), lean(255.0 - f32::from(p[1])))
+            });
+            let r = sample(&rough, x, y).map_or(255, |p| p[1]);
+            let ao = sample(&occlusion, x, y).map_or(255, |p| {
+                (255.0 - f32::from(255 - p[0]) * strength).clamp(0.0, 255.0) as u8
+            });
+            rgba.extend([nx, ny, r, ao]);
+        }
+    }
+    Some(Texture {
+        width,
+        height,
+        rgba,
+        linear: true,
+    })
 }
 
 #[cfg(test)]

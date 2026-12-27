@@ -48,35 +48,50 @@ enum Paint {
     Lamp,
 }
 
-/// The textures of the town and their average brightness.
+/// A colour texture, its average brightness and its surface map.
+#[derive(Clone, Copy)]
+struct Look {
+    colour: usize,
+    mean: f32,
+    surface: usize,
+}
+
+/// The textures of the town.
 struct Art {
-    asphalt: (usize, f32),
-    paving: (usize, f32),
-    ground: (usize, f32),
-    leaves: (usize, f32),
-    roof: (usize, f32),
-    plaster: (usize, f32),
-    upper: [(usize, f32); 2],
-    lower: [(usize, f32); 2],
+    asphalt: Look,
+    paving: Look,
+    ground: Look,
+    leaves: Look,
+    roof: Look,
+    plaster: Look,
+    upper: [Look; 2],
+    lower: [Look; 2],
 }
 
 impl Art {
     fn new(scene: &mut Scene) -> Self {
-        let mut add = |texture: Texture| {
+        let mut add = |colour: Texture, surface: Texture| {
             // The walls are painted light so that the wall colour shows as it is.
-            let mean = textures::mean(&texture);
-            scene.textures.push(texture);
-            (scene.textures.len() - 1, mean)
+            let mean = textures::mean(&colour);
+            let first = scene.textures.len();
+            scene.textures.push(colour);
+            scene.textures.push(surface);
+            Look {
+                colour: first,
+                mean,
+                surface: first + 1,
+            }
         };
         Self {
-            asphalt: add(textures::asphalt()),
-            paving: add(textures::paving()),
-            ground: add(textures::ground()),
-            leaves: add(textures::leaves()),
-            roof: add(textures::roof()),
-            plaster: add(textures::plaster()),
-            upper: [0, 1].map(|i| add(textures::upper_floor(i))),
-            lower: [0, 1].map(|i| add(textures::ground_floor(i))),
+            asphalt: add(textures::asphalt(), textures::asphalt_surface()),
+            paving: add(textures::paving(), textures::paving_surface()),
+            ground: add(textures::ground(), textures::ground_surface()),
+            leaves: add(textures::leaves(), textures::leaves_surface()),
+            roof: add(textures::roof(), textures::roof_surface()),
+            plaster: add(textures::plaster(), textures::plaster_surface()),
+            upper: [0, 1].map(|i| add(textures::upper_floor(i), textures::upper_floor_surface(i))),
+            lower: [0, 1]
+                .map(|i| add(textures::ground_floor(i), textures::ground_floor_surface(i))),
         }
     }
 }
@@ -110,7 +125,7 @@ impl Paint {
             Paint::Water => ([0.02, 0.10, 0.18], 0.15, None),
             Paint::Pavement => ([0.30, 0.24, 0.19], 0.9, Some(art.paving)),
             Paint::Kerb => ([0.50, 0.49, 0.45], 0.8, Some(art.paving)),
-            Paint::Asphalt => ([0.042, 0.043, 0.047], 0.8, Some(art.asphalt)),
+            Paint::Asphalt => ([0.065, 0.066, 0.070], 0.8, Some(art.asphalt)),
             Paint::Marking => ([0.70, 0.70, 0.66], 0.6, None),
             Paint::Guide => ([0.01, 0.22, 0.75], 0.5, None),
             Paint::Ballast => ([0.10, 0.085, 0.07], 1.0, Some(art.asphalt)),
@@ -120,12 +135,18 @@ impl Paint {
             Paint::Upper(c, style) => (
                 wall_colour(c),
                 0.85,
-                Some((art.upper[usize::from(style)].0, 0.82)),
+                Some(Look {
+                    mean: 0.82,
+                    ..art.upper[usize::from(style)]
+                }),
             ),
             Paint::Lower(c, style) => (
                 wall_colour(c),
                 0.85,
-                Some((art.lower[usize::from(style)].0, 0.82)),
+                Some(Look {
+                    mean: 0.82,
+                    ..art.lower[usize::from(style)]
+                }),
             ),
             Paint::Roof => ([0.34, 0.24, 0.19], 0.9, Some(art.roof)),
             Paint::Steel => ([0.12, 0.13, 0.14], 0.4, None),
@@ -135,10 +156,12 @@ impl Paint {
             Paint::Leaves(_) => ([0.085, 0.17, 0.030], 0.9, Some(art.leaves)),
             Paint::Lamp => ([0.80, 0.78, 0.66], 0.3, None),
         };
-        let mean = texture.map_or(1.0, |(_, mean)| mean);
+        let mean = texture.map_or(1.0, |look| look.mean);
         Material {
-            texture: texture.map(|(index, _)| index),
+            texture: texture.map(|look| look.colour),
+            surface: texture.map(|look| look.surface),
             gloss_mask: matches!(self, Paint::Upper(..) | Paint::Lower(..)),
+            night_light: matches!(self, Paint::Lamp),
             ..Material::plain(rgb.map(|c| c / mean), roughness)
         }
     }

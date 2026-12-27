@@ -1,5 +1,6 @@
 //! Renderer built on wgpu.
 
+pub mod atmosphere;
 pub mod city;
 pub mod hud;
 mod renderer;

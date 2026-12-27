@@ -41,7 +41,159 @@ fn paint(size: u32, paint: impl Fn(f32, f32) -> [f32; 4]) -> Texture {
         width: size,
         height: size,
         rgba,
+        linear: false,
     }
+}
+
+/// A surface map from the height in metres, roughness and ambient light at
+/// every place of a texture that covers `metres`.
+fn surface(size: u32, metres: (f32, f32), at: impl Fn(f32, f32) -> (f32, f32, f32)) -> Texture {
+    let step = 1.0 / size as f32;
+    let mut map = paint(size, |u, v| {
+        let height = |du: f32, dv: f32| at((u + du).rem_euclid(1.0), (v + dv).rem_euclid(1.0)).0;
+        let slope_u = (height(step, 0.0) - height(-step, 0.0)) / (2.0 * step * metres.0);
+        let slope_v = (height(0.0, step) - height(0.0, -step)) / (2.0 * step * metres.1);
+        let (x, y) = (-slope_u.clamp(-2.0, 2.0), -slope_v.clamp(-2.0, 2.0));
+        let length = (x * x + y * y + 1.0).sqrt();
+        let (_, roughness, open) = at(u, v);
+        [
+            x / length * 0.5 + 0.5,
+            y / length * 0.5 + 0.5,
+            roughness,
+            open,
+        ]
+    });
+    map.linear = true;
+    map
+}
+
+pub fn asphalt_surface() -> Texture {
+    surface(256, (4.0, 4.0), |u, v| {
+        let stone = noise(u, v, 128, 1);
+        // Smoother where wheels and weather have polished it.
+        let worn = noise(u, v, 6, 2);
+        (stone * 0.005, 1.0 - 0.30 * worn, 0.88 + 0.12 * stone)
+    })
+}
+
+pub fn paving_surface() -> Texture {
+    surface(256, (1.6, 1.6), |u, v| {
+        let (x, y) = (u * 4.0, v * 4.0);
+        let joint = x.fract() < 0.06 || y.fract() < 0.06;
+        let slab = hash(x as u32, y as u32, 3);
+        let grain = noise(u, v, 64, 4);
+        if joint {
+            (-0.008, 1.0, 0.6)
+        } else {
+            (grain * 0.002 + slab * 0.003, 0.7 + 0.3 * slab, 1.0)
+        }
+    })
+}
+
+pub fn ground_surface() -> Texture {
+    surface(256, (16.0, 16.0), |u, v| {
+        let lump = noise(u, v, 24, 6);
+        let stone = noise(u, v, 96, 7);
+        (lump * 0.035 + stone * 0.015, 1.0, 0.82 + 0.18 * lump)
+    })
+}
+
+pub fn leaves_surface() -> Texture {
+    surface(128, (1.5, 1.5), |u, v| {
+        let leaf = noise(u, v, 16, 9);
+        (leaf * 0.09, 0.9, 0.55 + 0.45 * leaf)
+    })
+}
+
+pub fn roof_surface() -> Texture {
+    surface(128, (4.0, 4.0), |u, v| {
+        let grain = noise(u, v, 64, 11);
+        (grain * 0.012, 0.8 + 0.2 * noise(u, v, 5, 10), 1.0)
+    })
+}
+
+fn render_at(u: f32, v: f32) -> f32 {
+    noise(u, v, 48, 13) * 0.003 + noise(u, v, 12, 14) * 0.004
+}
+
+pub fn plaster_surface() -> Texture {
+    surface(128, (3.0, 3.0), |u, v| (render_at(u, v), 1.0, 1.0))
+}
+
+/// Recessed windows and balcony bars, matching [`upper_floor`].
+pub fn upper_floor_surface(style: u8) -> Texture {
+    surface(128, (3.2, 3.0), move |u, v| {
+        let (x, y) = (u * 3.2, v * 3.0);
+        let inside = |x0: f32, x1: f32, y0: f32, y1: f32| x >= x0 && x < x1 && y >= y0 && y < y1;
+        let wall = (render_at(u, v), 1.0, 1.0);
+        match style {
+            0 => {
+                if inside(1.0, 2.2, 0.65, 2.05) {
+                    let slat = if y < 1.1 {
+                        (y * 14.0).fract() * 0.02
+                    } else {
+                        0.0
+                    };
+                    let frame = (x - 1.6).abs() < 0.04 || !(1.07..=2.13).contains(&x);
+                    let shade = if y < 0.8 { 0.6 } else { 0.9 };
+                    (-0.14 + slat + if frame { 0.03 } else { 0.0 }, 0.9, shade)
+                } else if inside(0.9, 2.3, 2.05, 2.26) || inside(0.92, 2.28, 0.55, 0.65) {
+                    (0.05, 0.9, 1.0)
+                } else {
+                    wall
+                }
+            }
+            _ => {
+                let railed = x > 0.35 && x < 2.85;
+                let rail = railed && (1.75..1.82).contains(&y);
+                let bar = railed && (1.75..2.75).contains(&y) && (x * 6.0).fract() < 0.16;
+                if rail || bar {
+                    (0.06, 0.55, 1.0)
+                } else if y >= 2.75 {
+                    (0.14, 0.9, if y < 2.88 { 1.0 } else { 0.55 })
+                } else if inside(0.95, 2.25, 0.55, 2.75) {
+                    (-0.14, 0.9, if y < 0.75 { 0.6 } else { 0.9 })
+                } else {
+                    wall
+                }
+            }
+        }
+    })
+}
+
+/// Shutters and doors, matching [`ground_floor`].
+pub fn ground_floor_surface(style: u8) -> Texture {
+    surface(128, (3.2, 3.2), move |u, v| {
+        let (x, y) = (u * 3.2, v * 3.2);
+        let inside = |x0: f32, x1: f32, y0: f32, y1: f32| x >= x0 && x < x1 && y >= y0 && y < y1;
+        let wall = (render_at(u, v), 1.0, 1.0);
+        match style {
+            0 => {
+                if inside(0.3, 2.9, 0.35, 0.8) {
+                    (0.06, 0.5, 1.0)
+                } else if inside(0.35, 2.85, 0.9, 2.95) {
+                    if y < 1.7 {
+                        (-0.06 + (y * 9.0).fract() * 0.025, 0.45, 0.9)
+                    } else {
+                        (-0.18, 0.9, 0.7)
+                    }
+                } else {
+                    wall
+                }
+            }
+            _ => {
+                if inside(0.4, 1.4, 0.8, 3.2) {
+                    let panel = (x - 0.9).abs() < 0.32 && ((y - 1.35).abs() < 0.35 || y > 2.0);
+                    (if panel { -0.09 } else { -0.07 }, 0.55, 0.85)
+                } else if inside(1.9, 2.8, 1.1, 2.2) {
+                    let bar = (x * 7.0).fract() < 0.18 || (y - 1.65).abs() < 0.03;
+                    (if bar { -0.02 } else { -0.12 }, 0.7, 0.85)
+                } else {
+                    wall
+                }
+            }
+        }
+    })
 }
 
 fn grey(value: f32) -> [f32; 4] {
@@ -223,5 +375,15 @@ mod tests {
         assert_eq!(t.rgba.len(), (t.width * t.height * 4) as usize);
         assert!(t.rgba.as_chunks::<4>().0.iter().any(|p| p[3] == 0));
         assert!(mean(&asphalt()) > 0.3);
+    }
+
+    #[test]
+    fn surface_maps_lean_at_edges_and_stay_flat_on_the_wall() {
+        let map = upper_floor_surface(0);
+        assert!(map.linear);
+        let at = |x: u32, y: u32| &map.rgba[((y * map.width + x) * 4) as usize..][..2];
+        // A plain piece of wall, then the left edge of the window.
+        assert!(at(10, 100)[0].abs_diff(128) < 40);
+        assert!(at(40, 70)[0].abs_diff(128) > 40);
     }
 }

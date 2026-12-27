@@ -1,5 +1,6 @@
 //! Forward renderer: shadow pass, then sky, opaque and blended meshes.
 
+use crate::atmosphere;
 use crate::scene::{Material, Scene, Texture, Vertex};
 use glam::camera::rh::{proj::directx, view::look_to_mat4};
 use glam::{DVec3, Mat3, Mat4, Vec3, Vec4};
@@ -47,7 +48,16 @@ struct FrameData {
     view_proj: [[f32; 4]; 4],
     inv_view_proj: [[f32; 4]; 4],
     light_view_proj: [[f32; 4]; 4],
+    /// Towards the light; w is how much it is night.
+    light_dir: [f32; 4],
+    /// w is the exposure.
+    light_color: [f32; 4],
+    /// Towards the sun; w is how golden the light is.
     sun_dir: [f32; 4],
+    ambient_up: [f32; 4],
+    ambient_down: [f32; 4],
+    /// Width and height of the picture.
+    screen: [f32; 4],
     shadow: [f32; 4],
 }
 
@@ -78,6 +88,9 @@ pub struct Renderer {
     format: wgpu::TextureFormat,
     frame_buffer: wgpu::Buffer,
     frame_bind: wgpu::BindGroup,
+    sky_table: wgpu::Texture,
+    /// The sky for the clock it was computed at.
+    sky: Option<(f64, atmosphere::Sky)>,
     shadow_bind: wgpu::BindGroup,
     shadow_view: wgpu::TextureView,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -195,7 +208,11 @@ fn upload_texture(
         mip_level_count: levels,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        format: if texture.linear {
+            wgpu::TextureFormat::Rgba8Unorm
+        } else {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        },
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
         texture_binding_view_dimension: None,
@@ -239,8 +256,33 @@ impl Renderer {
                 entries,
             })
         };
-        let frame_layout = layout(&[entry(0, both, UNIFORM)]);
+        let frame_layout = layout(&[
+            entry(0, both, UNIFORM),
+            entry(
+                1,
+                wgpu::ShaderStages::FRAGMENT,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
+            entry(
+                2,
+                wgpu::ShaderStages::FRAGMENT,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+        ]);
         let material_layout = layout(&[
+            entry(
+                3,
+                fragment,
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            ),
             entry(0, fragment, UNIFORM),
             entry(
                 1,
@@ -280,13 +322,44 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let sky_table = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("sky"),
+            size: wgpu::Extent3d {
+                width: atmosphere::WIDTH,
+                height: atmosphere::HEIGHT,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let sky_view = sky_table.create_view(&Default::default());
+        let sky_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let frame_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &frame_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame_buffer.as_entire_binding(),
-            }],
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: frame_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&sky_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sky_sampler),
+                },
+            ],
         });
 
         let shadow_view = target(
@@ -334,6 +407,7 @@ impl Renderer {
                 width: 1,
                 height: 1,
                 rgba: vec![255; 4],
+                linear: false,
             },
         );
         let textures: Vec<_> = scene
@@ -341,15 +415,29 @@ impl Renderer {
             .iter()
             .map(|t| upload_texture(device, queue, t))
             .collect();
+        // Flat, fully rough and unshaded.
+        let flat = upload_texture(
+            device,
+            queue,
+            &Texture {
+                width: 1,
+                height: 1,
+                rgba: vec![128, 128, 255, 255],
+                linear: true,
+            },
+        );
         let make_material = |material: &Material| {
+            // Weak graphics cards do without surface maps.
+            let surface = material.surface.filter(|_| quality == Quality::High);
             let data = [
                 material.base_color,
                 [
                     material.metallic,
                     material.roughness,
                     f32::from(u8::from(material.gloss_mask)),
-                    0.0,
+                    f32::from(u8::from(material.night_light)),
                 ],
+                [f32::from(u8::from(surface.is_some())), 0.0, 0.0, 0.0],
             ];
             let uniform = buffer(
                 device,
@@ -372,6 +460,12 @@ impl Renderer {
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(
+                            surface.map_or(&flat, |i| &textures[i]),
+                        ),
                     },
                 ],
             });
@@ -535,6 +629,8 @@ impl Renderer {
             format,
             frame_buffer,
             frame_bind,
+            sky_table,
+            sky: None,
             shadow_bind,
             shadow_view,
             shadow_pipeline,
@@ -577,8 +673,21 @@ impl Renderer {
         let projection =
             directx::perspective(FOV_Y, width as f32 / height.max(1) as f32, 2000.0, 0.2);
         let view_proj = projection * look_to_mat4(Vec3::ZERO, camera.forward(), Vec3::Y);
-        let sun = Vec3::new(0.55, 0.62, 0.38).normalize();
-        let light_view_proj = shadow_matrix(camera, sun, self.quality.shadow_size());
+        // The sun moves slowly, so the sky is only worked out once a minute.
+        let clock = scene.clock.unwrap_or(10.0 * 3600.0);
+        if self
+            .sky
+            .as_ref()
+            .is_none_or(|(at, _)| (clock - at).abs() >= 60.0)
+        {
+            let sky = atmosphere::sky(clock);
+            upload_sky(queue, &self.sky_table, &sky.table);
+            self.sky = Some((clock, sky));
+        }
+        let Some((_, sky)) = &self.sky else {
+            return;
+        };
+        let light_view_proj = shadow_matrix(camera, sky.light, self.quality.shadow_size());
         let radius = match self.quality {
             Quality::Low => 0.0,
             Quality::High => 2.0,
@@ -587,7 +696,12 @@ impl Renderer {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             light_view_proj: light_view_proj.to_cols_array_2d(),
-            sun_dir: sun.extend(0.0).to_array(),
+            light_dir: sky.light.extend(sky.night).to_array(),
+            light_color: sky.light_color.extend(sky.exposure).to_array(),
+            sun_dir: sky.sun.extend(sky.golden).to_array(),
+            ambient_up: sky.ambient_up.extend(0.0).to_array(),
+            ambient_down: sky.ambient_down.extend(0.0).to_array(),
+            screen: [width as f32, height as f32, 0.0, 0.0],
             shadow: [1.0 / self.quality.shadow_size() as f32, radius, 0.0, 0.0],
         };
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame));
@@ -722,6 +836,34 @@ impl Renderer {
             pass.draw_indexed(0..mesh.count, 0, index..index + 1);
         }
     }
+}
+
+/// A 16-bit float, for the positive values of the sky table.
+fn half(value: f32) -> u16 {
+    let bits = value.clamp(0.0, 60_000.0).to_bits();
+    let exponent = (bits >> 23) as i32 - 112;
+    if exponent <= 0 {
+        0
+    } else {
+        ((exponent as u32) << 10 | (bits & 0x007F_FFFF) >> 13) as u16
+    }
+}
+
+fn upload_sky(queue: &wgpu::Queue, texture: &wgpu::Texture, table: &[Vec3]) {
+    let data: Vec<u16> = table
+        .iter()
+        .flat_map(|c| [half(c.x), half(c.y), half(c.z), half(1.0)])
+        .collect();
+    queue.write_texture(
+        texture.as_image_copy(),
+        bytemuck::cast_slice(&data),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(atmosphere::WIDTH * 8),
+            rows_per_image: None,
+        },
+        texture.size(),
+    );
 }
 
 fn bounding_sphere(vertices: &[Vertex]) -> (Vec3, f32) {

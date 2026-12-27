@@ -9,7 +9,7 @@ import zlib
 from pathlib import Path
 
 MATERIALS = {  # name: (linear RGBA, metallic, roughness)
-    "body": ((0.02, 0.22, 0.16, 1.0), 0.1, 0.3),
+    "body": ((0.02, 0.22, 0.16, 1.0), 0.1, 0.2),
     "roof": ((0.75, 0.75, 0.73, 1.0), 0.0, 0.5),
     "glass": ((0.02, 0.04, 0.06, 0.82), 0.0, 0.08),
     "rubber": ((0.012, 0.012, 0.012, 1.0), 0.0, 0.9),

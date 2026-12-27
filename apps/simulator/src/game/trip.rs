@@ -67,6 +67,7 @@ impl Trip {
     pub fn new(world: &World, scene: &mut Scene, departure: u32) -> Self {
         let service = Service::new(world, departure);
         let people = people(world, &service, scene);
+        scene.clock = Some(service.clock);
         Self {
             service,
             departure,
@@ -103,6 +104,7 @@ impl Game {
             }
         }
         trip.service.step(f64::from(dt), next, at, front, rear);
+        self.scene.clock = Some(trip.service.clock);
         for (people, waiting) in trip.people.iter().zip(&trip.service.waiting) {
             for (i, parts) in people.iter().enumerate() {
                 for &part in parts {

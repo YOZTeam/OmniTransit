@@ -2,7 +2,15 @@ struct Frame {
     view_proj: mat4x4f,
     inv_view_proj: mat4x4f,
     light_view_proj: mat4x4f,
+    // Towards the sun, or the moon at night; w: how much it is night.
+    light_dir: vec4f,
+    // w: exposure.
+    light_color: vec4f,
+    // Towards the sun; w: how golden the light is.
     sun_dir: vec4f,
+    ambient_up: vec4f,
+    ambient_down: vec4f,
+    screen: vec4f,
     // x: shadow texel size, y: shadow samples radius (0 = one sample)
     shadow: vec4f,
 };
@@ -10,12 +18,15 @@ struct Material {
     base_color: vec4f,
     // x: metallic, y: roughness
     params: vec4f,
+    // x: whether there is a surface map
+    extra: vec4f,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_texture: texture_2d<f32>;
 @group(1) @binding(2) var base_sampler: sampler;
+@group(1) @binding(3) var surface_map: texture_2d<f32>;
 @group(2) @binding(0) var shadow_map: texture_depth_2d;
 @group(2) @binding(1) var shadow_sampler: sampler_comparison;
 
@@ -59,16 +70,18 @@ fn vs_shadow(in: VertexIn) -> @builtin(position) vec4f {
     return frame.light_view_proj * model * vec4f(in.position, 1.0);
 }
 
-const HORIZON: vec3f = vec3f(0.60, 0.70, 0.82);
-const SUN_COLOR: vec3f = vec3f(1.0, 0.90, 0.74);
+@group(0) @binding(1) var sky_table: texture_2d<f32>;
+@group(0) @binding(2) var sky_sampler: sampler;
 
-// The sky without clouds, also used for reflections.
+const PI: f32 = 3.14159265;
+
+// The sky without clouds, also used for haze and reflections.
 fn sky_color(dir: vec3f) -> vec3f {
-    let up = clamp(dir.y, 0.0, 1.0);
-    var color = mix(HORIZON, vec3f(0.09, 0.23, 0.58), pow(up, 0.5));
-    let sun = max(dot(dir, frame.sun_dir.xyz), 0.0);
-    color += SUN_COLOR * (pow(sun, 8.0) * 0.14 + pow(sun, 64.0) * 0.25);
-    return color;
+    let flat_dir = normalize(dir.xz + vec2f(1e-5, 0.0));
+    let flat_sun = normalize(frame.sun_dir.xz + vec2f(1e-5, 0.0));
+    let azimuth = acos(clamp(dot(flat_dir, flat_sun), -1.0, 1.0)) / PI;
+    let elevation = asin(clamp(dir.y, 0.0, 1.0)) / (0.5 * PI);
+    return textureSampleLevel(sky_table, sky_sampler, vec2f(azimuth, sqrt(elevation)), 0.0).rgb;
 }
 
 fn hash(p: vec2f) -> f32 {
@@ -104,8 +117,20 @@ fn clouds(dir: vec3f) -> f32 {
     return smoothstep(0.48, 0.78, sum) * smoothstep(0.01, 0.2, dir.y);
 }
 
-fn tonemap(c: vec3f) -> vec3f {
-    return clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), vec3f(0.0), vec3f(1.0));
+// Exposure, film curve, then the grade: a touch more colour and contrast,
+// cool shadows, warm highlights and slightly darker corners.
+fn grade(c: vec3f, pixel: vec2f) -> vec3f {
+    let e = c * frame.light_color.w;
+    let film = (e * (2.51 * e + 0.03)) / (e * (2.43 * e + 0.59) + 0.14);
+    var color = clamp(film, vec3f(0.0), vec3f(1.0));
+    let luma = dot(color, vec3f(0.2126, 0.7152, 0.0722));
+    color = mix(vec3f(luma), color, 1.10 - 0.30 * frame.light_dir.w);
+    color = mix(color, color * color * (3.0 - 2.0 * color), 0.12);
+    let warm = vec3f(1.04, 1.0, 0.95) + vec3f(0.03, 0.0, -0.03) * frame.sun_dir.w;
+    color *= mix(vec3f(0.98, 0.99, 1.03), warm, smoothstep(0.05, 0.6, luma));
+    let from_centre = pixel / frame.screen.xy - 0.5;
+    color *= 1.0 - 0.22 * smoothstep(0.1, 0.5, dot(from_centre, from_centre));
+    return clamp(color, vec3f(0.0), vec3f(1.0));
 }
 
 fn sunlight(position: vec3f, normal: vec3f) -> f32 {
@@ -128,6 +153,34 @@ fn sunlight(position: vec3f, normal: vec3f) -> f32 {
     return mix(lit / (side * side), 1.0, smoothstep(0.85, 1.0, edge));
 }
 
+// Leans the normal by a surface map. The directions of u and v on the surface
+// are worked out from neighbouring pixels, so models need no tangents.
+fn lean(normal: vec3f, position: vec3f, uv: vec2f, map: vec2f) -> vec3f {
+    let dp1 = dpdx(position);
+    let dp2 = dpdy(position);
+    let duv1 = dpdx(uv);
+    let duv2 = dpdy(uv);
+    let across = cross(dp2, normal);
+    let down = cross(normal, dp1);
+    let side = sign(dot(dp1, across));
+    let t = (across * duv1.x + down * duv2.x) * side;
+    let b = (across * duv1.y + down * duv2.y) * side;
+    let longest = max(dot(t, t), dot(b, b));
+    if longest <= 0.0 {
+        return normal;
+    }
+    let scale = inverseSqrt(longest);
+    let xy = map * 2.0 - 1.0;
+    let z = sqrt(max(1.0 - dot(xy, xy), 0.05));
+    return normalize(t * scale * xy.x + b * scale * xy.y + normal * z);
+}
+
+// What a shiny surface sees: the sky above, the lit ground below.
+fn surroundings(dir: vec3f) -> vec3f {
+    let sky = sky_color(dir);
+    return mix(sky, frame.ambient_down.rgb, smoothstep(0.0, 0.25, -dir.y));
+}
+
 @fragment
 fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     var base = textureSample(base_texture, base_sampler, in.uv) * material.base_color;
@@ -141,8 +194,13 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     if !front {
         n = -n;
     }
+    let detail = textureSample(surface_map, base_sampler, in.uv);
+    if material.extra.x > 0.5 {
+        n = lean(n, in.position, in.uv, detail.rg);
+    }
+    let open = detail.a;
     let v = normalize(-in.position);
-    let l = frame.sun_dir.xyz;
+    let l = frame.light_dir.xyz;
     let h = normalize(v + l);
     let n_l = max(dot(n, l), 0.0);
     let n_v = max(dot(n, v), 0.001);
@@ -150,7 +208,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     let v_h = max(dot(v, h), 0.0);
 
     let metallic = material.params.x;
-    let roughness = mix(clamp(material.params.y, 0.08, 1.0), 0.08, gloss);
+    let roughness = mix(clamp(material.params.y * detail.b, 0.08, 1.0), 0.08, gloss);
     let a2 = pow(roughness, 4.0);
     let d_base = n_h * n_h * (a2 - 1.0) + 1.0;
     let d = a2 / (3.14159 * d_base * d_base);
@@ -161,11 +219,20 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     let specular = d * g * f / max(4.0 * n_l * n_v, 0.001);
     let diffuse = (1.0 - f) * (1.0 - metallic) * base.rgb / 3.14159;
 
-    let sun = SUN_COLOR * 3.8;
+    let sun = frame.light_color.rgb;
     var color = (diffuse + specular) * sun * n_l * sunlight(in.position, n);
-    let ambient = mix(vec3f(0.20, 0.16, 0.12), vec3f(0.30, 0.40, 0.60), n.y * 0.5 + 0.5);
-    color += base.rgb * (1.0 - metallic) * ambient;
-    color += f0 * sky_color(reflect(-v, n)) * (1.0 - roughness) * 0.6;
+    let ambient = mix(frame.ambient_down.rgb, frame.ambient_up.rgb, n.y * 0.5 + 0.5);
+    color += base.rgb * (1.0 - metallic) * ambient * open;
+    // Smooth surfaces mirror more the flatter they are looked at.
+    let smoothness = 1.0 - roughness;
+    let mirrored = f0 + (max(vec3f(smoothness), f0) - f0) * pow(1.0 - n_v, 5.0);
+    color += mirrored * surroundings(reflect(-v, n)) * smoothness * smoothness * open;
+
+    // After dark some windows are lit, and the street lamps.
+    let night = frame.light_dir.w;
+    let room = floor(in.uv) + floor(n.xz * 7.0) * 13.0;
+    color += vec3f(1.0, 0.62, 0.26) * gloss * night * step(hash(room), 0.28) * 0.55;
+    color += vec3f(1.0, 0.72, 0.36) * material.params.w * night * 4.0;
 
     // The warm tint makes a lit switch stand out from a dark one.
     color += (base.rgb + vec3f(0.05, 0.025, 0.0)) * in.glow;
@@ -173,7 +240,7 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
     let distance = length(in.position);
     let fog = 1.0 - exp(-max(distance - 40.0, 0.0) * 0.0021);
     color = mix(color, sky_color(vec3f(in.position.x, 0.0, in.position.z) / distance), fog);
-    return vec4f(tonemap(color), base.a);
+    return vec4f(grade(color, in.clip.xy), base.a);
 }
 
 struct SkyOut {
@@ -197,8 +264,14 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4f {
     let dir = normalize(far.xyz / far.w);
     var color = sky_color(dir);
     let cover = clouds(dir);
-    color = mix(color, vec3f(0.92, 0.93, 0.96), cover * 0.85);
+    // Stars, then the sun and its sharp glow, then the clouds in front.
+    let cell = floor(dir.xz / (dir.y + 0.4) * 260.0);
+    let night = frame.light_dir.w;
+    color += vec3f(step(0.9975, hash(cell)) * night * smoothstep(0.02, 0.3, dir.y) * 0.5);
     let sun = max(dot(dir, frame.sun_dir.xyz), 0.0);
-    color += SUN_COLOR * pow(sun, 1400.0) * 14.0 * (1.0 - cover);
-    return vec4f(tonemap(color), 1.0);
+    let disc = pow(sun, 3000.0) * 6.0 + pow(sun, 200.0) * 0.08;
+    color += frame.light_color.rgb * (1.0 - night) * disc;
+    let cloud = frame.light_color.rgb * 0.17 + frame.ambient_up.rgb * 0.9;
+    color = mix(color, cloud, cover * 0.85);
+    return vec4f(grade(color, in.clip.xy), 1.0);
 }
