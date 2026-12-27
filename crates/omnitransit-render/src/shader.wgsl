@@ -230,7 +230,8 @@ fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) ve
 
     // After dark some windows are lit, and the street lamps.
     let night = frame.light_dir.w;
-    let room = floor(in.uv) + floor(n.xz * 7.0) * 13.0;
+    // The wall's own normal: the surface map would give each pixel a room.
+    let room = floor(in.uv) + floor(normalize(in.normal).xz * 7.0 + 0.5) * 13.0;
     color += vec3f(1.0, 0.62, 0.26) * gloss * night * step(hash(room), 0.28) * 0.55;
     color += vec3f(1.0, 0.72, 0.36) * material.params.w * night * 4.0;
 

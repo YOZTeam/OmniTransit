@@ -17,6 +17,8 @@ const HELP: &str = "OmniTransit [options] [bus.glb]
   --track               drive on the test track instead of the town
   --map FILE            drive on another map
   --time HH:MM          take the first departure from this time
+  --scale PART          draw the 3D view at this part of the window's size,
+                        0.25 to 1 (chosen automatically without it)
   --screenshot FILE     render one frame to a PNG and exit
   --help
 
@@ -41,6 +43,7 @@ pub struct Options {
     pub model: Option<PathBuf>,
     pub map: Option<PathBuf>,
     pub track: bool,
+    pub scale: Option<f32>,
     /// Minutes after midnight.
     pub time: u32,
 }
@@ -48,6 +51,7 @@ pub struct Options {
 fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> {
     let mut options = Options {
         quality: Quality::High,
+        scale: None,
         screenshot: None,
         model: None,
         map: None,
@@ -66,6 +70,13 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Option<Options>, String> 
             }
             "--time" => {
                 options.time = world::time_of_day(args.next().as_deref())?;
+            }
+            "--scale" => {
+                let part = args.next().and_then(|v| v.parse::<f32>().ok());
+                match part {
+                    Some(part) if (0.25..=1.0).contains(&part) => options.scale = Some(part),
+                    _ => return Err("--scale needs a number from 0.25 to 1".into()),
+                }
             }
             "--screenshot" => {
                 let path = args.next().ok_or("--screenshot needs a file name")?;
@@ -140,7 +151,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let game = game::Game::new(&model, map, departure)?;
     match &options.screenshot {
         Some(path) => offscreen::screenshot(path, options.quality, &game),
-        None => window::run(options.quality, game),
+        None => window::run(options.quality, options.scale, game),
     }
 }
 
@@ -155,5 +166,6 @@ mod tests {
         assert_eq!(options.quality, Quality::Low);
         assert_eq!(options.model, Some("bus.glb".into()));
         assert!(parse(["--nope".to_string()].into_iter()).is_err());
+        assert!(parse(["--scale", "3"].map(String::from).into_iter()).is_err());
     }
 }

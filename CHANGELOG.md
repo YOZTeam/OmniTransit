@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Licence: the code is now under AGPL-3.0-only.
+- Faster on integrated graphics: the 3D view is limited to 900 lines (720 with
+  `--low`) and upscaled, `--scale` overrides it; cheaper shadow edges; near
+  things are drawn first.
 - PBR surface maps for the town (relief, roughness, shading), reflections on
   glass and paint, and glTF normal, roughness and occlusion textures for models.
 - Sky computed from atmospheric scattering that follows the game clock, with

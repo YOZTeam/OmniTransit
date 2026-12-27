@@ -39,6 +39,7 @@ struct Gpu {
 
 struct App {
     quality: Quality,
+    scale: Option<f32>,
     game: Game,
     gpu: Option<Gpu>,
     keyboard: Keyboard,
@@ -53,11 +54,12 @@ struct App {
     error: Option<Box<dyn Error>>,
 }
 
-pub fn run(quality: Quality, game: Game) -> Result<(), Box<dyn Error>> {
+pub fn run(quality: Quality, scale: Option<f32>, game: Game) -> Result<(), Box<dyn Error>> {
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut app = App {
         quality,
+        scale,
         game,
         gpu: None,
         keyboard: Keyboard::default(),
@@ -106,7 +108,8 @@ impl App {
         }
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
-        let renderer = Renderer::new(&device, &queue, srgb, self.quality, &self.game.scene);
+        let mut renderer = Renderer::new(&device, &queue, srgb, self.quality, &self.game.scene);
+        renderer.set_scale(self.scale);
         let hud = Hud::new(&device, srgb);
         Ok(Gpu {
             hud,

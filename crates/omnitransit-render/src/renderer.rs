@@ -2,6 +2,7 @@
 
 use crate::atmosphere;
 use crate::scene::{Material, Scene, Texture, Vertex};
+use crate::upscale::Upscale;
 use glam::camera::rh::{proj::directx, view::look_to_mat4};
 use glam::{DVec3, Mat3, Mat4, Vec3, Vec4};
 use omnitransit_core::camera::FlyCamera;
@@ -25,10 +26,18 @@ impl Quality {
             Self::High => 4,
         }
     }
+    /// The most lines the 3D picture gets unless a scale is chosen. High
+    /// resolution screens are costly, above all on integrated graphics.
+    fn max_height(self) -> u32 {
+        match self {
+            Self::Low => 720,
+            Self::High => 900,
+        }
+    }
     fn anisotropy(self) -> u16 {
         match self {
             Self::Low => 1,
-            Self::High => 8,
+            Self::High => 4,
         }
     }
     fn shadow_size(self) -> u32 {
@@ -83,6 +92,17 @@ struct GpuMaterial {
     blend: bool,
 }
 
+struct Targets {
+    window: (u32, u32),
+    /// Size of the 3D picture.
+    size: (u32, u32),
+    depth: wgpu::TextureView,
+    /// With MSAA.
+    samples: Option<wgpu::TextureView>,
+    /// When the picture is smaller than the window.
+    smaller: Option<(wgpu::TextureView, wgpu::BindGroup)>,
+}
+
 pub struct Renderer {
     quality: Quality,
     format: wgpu::TextureFormat,
@@ -100,8 +120,11 @@ pub struct Renderer {
     meshes: Vec<GpuMesh>,
     materials: Vec<GpuMaterial>,
     instance_buffer: wgpu::Buffer,
-    /// Depth and, with MSAA, colour targets for the current size.
-    targets: Option<(u32, u32, wgpu::TextureView, Option<wgpu::TextureView>)>,
+    /// What the scene is drawn into, for the current window size.
+    targets: Option<Targets>,
+    upscale: Upscale,
+    /// Chosen size of the 3D picture as a part of the window's.
+    scale: Option<f32>,
 }
 
 fn entry(
@@ -641,7 +664,16 @@ impl Renderer {
             materials,
             instance_buffer,
             targets: None,
+            upscale: Upscale::new(device, format),
+            scale: None,
         }
+    }
+
+    /// Draws the 3D picture at this part of the window's width and height,
+    /// from 0.25 to 1, in place of the automatic choice.
+    pub fn set_scale(&mut self, scale: Option<f32>) {
+        self.scale = scale.map(|s| s.clamp(0.25, 1.0));
+        self.targets = None;
     }
 
     /// Draws `scene` (the one given to [`Renderer::new`]) into `view`.
@@ -656,18 +688,36 @@ impl Renderer {
         camera: &FlyCamera,
         scene: &Scene,
     ) {
-        if self
-            .targets
-            .as_ref()
-            .is_none_or(|t| (t.0, t.1) != (width, height))
-        {
+        let window = (width, height);
+        if self.targets.as_ref().is_none_or(|t| t.window != window) {
+            let scale = self.scale.unwrap_or_else(|| {
+                (self.quality.max_height() as f32 / height.max(1) as f32).min(1.0)
+            });
+            let part = |full: u32| ((full as f32 * scale).round() as u32).max(1);
+            let size = (part(width), part(height));
             let usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
             let samples = self.quality.samples();
-            let depth = target(device, width, height, DEPTH, samples, usage);
-            let msaa =
-                (samples > 1).then(|| target(device, width, height, self.format, samples, usage));
-            self.targets = Some((width, height, depth, msaa));
+            let depth = target(device, size.0, size.1, DEPTH, samples, usage);
+            let multisampled =
+                (samples > 1).then(|| target(device, size.0, size.1, self.format, samples, usage));
+            let smaller = (size != window).then(|| {
+                let usage = usage | wgpu::TextureUsages::TEXTURE_BINDING;
+                let picture = target(device, size.0, size.1, self.format, 1, usage);
+                let bind = self.upscale.bind(device, &picture);
+                (picture, bind)
+            });
+            self.targets = Some(Targets {
+                window,
+                size,
+                depth,
+                samples: multisampled,
+                smaller,
+            });
         }
+        let Some(targets) = &self.targets else {
+            return;
+        };
+        let (width, height) = targets.size;
 
         // Everything is drawn relative to the camera, which sits at the origin.
         let projection =
@@ -690,7 +740,7 @@ impl Renderer {
         let light_view_proj = shadow_matrix(camera, sky.light, self.quality.shadow_size());
         let radius = match self.quality {
             Quality::Low => 0.0,
-            Quality::High => 2.0,
+            Quality::High => 1.0,
         };
         let frame = FrameData {
             view_proj: view_proj.to_cols_array_2d(),
@@ -702,7 +752,8 @@ impl Renderer {
             ambient_up: sky.ambient_up.extend(0.0).to_array(),
             ambient_down: sky.ambient_down.extend(0.0).to_array(),
             screen: [width as f32, height as f32, 0.0, 0.0],
-            shadow: [1.0 / self.quality.shadow_size() as f32, radius, 0.0, 0.0],
+            // Samples 1.4 texels apart keep soft edges with fewer of them.
+            shadow: [1.4 / self.quality.shadow_size() as f32, radius, 0.0, 0.0],
         };
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame));
 
@@ -750,15 +801,26 @@ impl Renderer {
                     .all(|p| p.truncate().dot(centre) + p.w >= -radius)
             })
             .collect();
+        // Near things first, so that what they hide is not shaded. Huge
+        // meshes like the ground go last.
+        let far = |i: usize| {
+            let (centre, radius) = spheres[i];
+            (radius > 600.0, centre.length())
+        };
+        let mut order: Vec<usize> = (0..spheres.len()).collect();
+        order.sort_by(|&a, &b| {
+            let (a, b) = (far(a), far(b));
+            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+        });
         let casts: Vec<bool> = spheres
             .iter()
             .map(|&(centre, radius)| centre.length() < radius + SHADOW_RANGE * 2.0)
             .collect();
 
         let mut encoder = device.create_command_encoder(&Default::default());
-        let Some((_, _, depth, msaa)) = &self.targets else {
-            return;
-        };
+        let depth = &targets.depth;
+        let msaa = &targets.samples;
+        let picture = targets.smaller.as_ref().map_or(view, |s| &s.0);
         let depth_attachment = |view, clear| wgpu::RenderPassDepthStencilAttachment {
             view,
             depth_ops: Some(wgpu::Operations {
@@ -778,13 +840,20 @@ impl Renderer {
             });
             pass.set_pipeline(&self.shadow_pipeline);
             pass.set_bind_group(0, &self.frame_bind, &[]);
-            self.draw(&mut pass, scene, false, false, &casts);
+            self.draw(
+                &mut pass,
+                scene,
+                false,
+                false,
+                &casts,
+                order.iter().copied(),
+            );
         }
         {
             let color = wgpu::RenderPassColorAttachment {
-                view: msaa.as_ref().unwrap_or(view),
+                view: msaa.as_ref().unwrap_or(picture),
                 depth_slice: None,
-                resolve_target: msaa.as_ref().map(|_| view),
+                resolve_target: msaa.as_ref().map(|_| picture),
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                     store: wgpu::StoreOp::Store,
@@ -802,12 +871,23 @@ impl Renderer {
             pass.set_bind_group(0, &self.frame_bind, &[]);
             pass.set_bind_group(2, &self.shadow_bind, &[]);
             pass.set_pipeline(&self.opaque_pipeline);
-            self.draw(&mut pass, scene, true, false, &seen);
+            self.draw(&mut pass, scene, true, false, &seen, order.iter().copied());
             // After the solid things, so it is only shaded where it shows.
             pass.set_pipeline(&self.sky_pipeline);
             pass.draw(0..3, 0..1);
             pass.set_pipeline(&self.blend_pipeline);
-            self.draw(&mut pass, scene, true, true, &seen);
+            // Glass the other way round: far panes first.
+            self.draw(
+                &mut pass,
+                scene,
+                true,
+                true,
+                &seen,
+                order.iter().rev().copied(),
+            );
+        }
+        if let Some((_, bind)) = &targets.smaller {
+            self.upscale.draw(&mut encoder, bind, view);
         }
         queue.submit([encoder.finish()]);
     }
@@ -819,8 +899,10 @@ impl Renderer {
         materials: bool,
         blend: bool,
         wanted: &[bool],
+        order: impl Iterator<Item = usize>,
     ) {
-        for (index, instance) in scene.instances.iter().enumerate() {
+        for index in order {
+            let instance = &scene.instances[index];
             let mesh = &self.meshes[instance.mesh];
             let material = &self.materials[mesh.material];
             if material.blend != blend || !instance.visible || !wanted[index] {
