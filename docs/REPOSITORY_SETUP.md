@@ -13,4 +13,10 @@
 To release: update CHANGELOG.md and the version in Cargo.toml, then push a tag
 such as `v0.1.0`. A tag with a dash (`v0.2.0-beta.1`) becomes a pre-release.
 
+To test without releasing: Actions → Release → Run workflow, pick the branch and
+system, and optionally run lint and tests first. The packages appear in a
+**draft** pre-release under Releases, visible only to people who can push to the
+repository. Delete the draft when you are done; publishing it would make it
+public.
+
 Releases are not code-signed yet, so Windows and macOS will warn users.

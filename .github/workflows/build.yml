@@ -1,21 +1,46 @@
 name: Build packages
 on:
   workflow_call:
+    inputs:
+      system:
+        type: string
+        default: all
   workflow_dispatch:
+    inputs:
+      system:
+        description: System to build
+        type: choice
+        default: all
+        options: [all, windows-x64, windows-arm64, linux-x64, linux-arm64, macos-arm64, macos-x64]
 permissions:
   contents: read
 jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      systems: ${{ steps.select.outputs.systems }}
+    steps:
+      - id: select
+        env:
+          SYSTEM: ${{ inputs.system || 'all' }}
+        run: |
+          all='[
+            {"os": "ubuntu-latest", "name": "linux-x64"},
+            {"os": "ubuntu-24.04-arm", "name": "linux-arm64"},
+            {"os": "windows-latest", "name": "windows-x64"},
+            {"os": "windows-11-arm", "name": "windows-arm64"},
+            {"os": "macos-latest", "name": "macos-arm64"},
+            {"os": "macos-15-intel", "name": "macos-x64"}
+          ]'
+          systems=$(jq -c --arg s "$SYSTEM" 'map(select($s == "all" or .name == $s))' <<< "$all")
+          if [ "$systems" = "[]" ]; then echo "Unknown system: $SYSTEM"; exit 1; fi
+          echo "systems=$systems" >> "$GITHUB_OUTPUT"
   package:
+    needs: select
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, name: linux-x64 }
-          - { os: ubuntu-24.04-arm, name: linux-arm64 }
-          - { os: windows-latest, name: windows-x64 }
-          - { os: windows-11-arm, name: windows-arm64 }
-          - { os: macos-latest, name: macos-arm64 }
-          - { os: macos-15-intel, name: macos-x64 }
+        include: ${{ fromJSON(needs.select.outputs.systems) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
